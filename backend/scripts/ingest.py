@@ -67,7 +67,14 @@ def main() -> int:
 
     chunks = chunk_segments(data["segments"])
     print(f"[ingest] {data['segment_count']} segments -> {len(chunks)} chunks")
-    index_chunks(video_id, chunks)
+    # filename and duration ride along on the chunks so GET /videos can describe
+    # this video too, not just ones added through the API.
+    index_chunks(
+        video_id,
+        chunks,
+        filename=video_path.name,
+        duration_seconds=data.get("duration_seconds"),
+    )
 
     print(
         f"\n[ingest] done. '{video_id}' is searchable "

@@ -16,6 +16,9 @@ class SearchResult:
     text: str
     score: float  # 1.0 = identical meaning, 0.0 = unrelated
     video_id: str
+    # The browser plays local files, not anything this server streams, so the UI
+    # needs the original filename to tell which file a result belongs to.
+    filename: str = ""
 
 
 def overlap_ratio(a: SearchResult, b: SearchResult) -> float:
@@ -26,6 +29,11 @@ def overlap_ratio(a: SearchResult, b: SearchResult) -> float:
     span reports that as 1.0. Dividing by the longer span would call it 0.25 and let
     the duplicate through.
     """
+    # Different videos are never duplicates of each other, however similar their
+    # timestamps look. Without this check a library of videos would hide real
+    # results from one video because another video matched the same clock range.
+    if a.video_id != b.video_id:
+        return 0.0
     overlap = min(a.end, b.end) - max(a.start, b.start)
     if overlap <= 0:
         return 0.0
@@ -56,7 +64,13 @@ def deduplicate(candidates: list[SearchResult], top_k: int, ratio: float) -> lis
 
 
 def search(query: str, top_k: int | None = None, video_id: str | None = None) -> list[SearchResult]:
-    """Find the chunks whose meaning is closest to the query."""
+    """Find the chunks whose meaning is closest to the query.
+
+    With video_id=None this searches the whole library and results can interleave
+    videos; pass a video_id to restrict it to one. Note that de-duplication below
+    compares time ranges only, so two videos CAN legitimately return overlapping
+    timestamps - that is why the overlap check also requires the same video_id.
+    """
     top_k = top_k if top_k is not None else config.TOP_K
     query = query.strip()
     if not query:
@@ -95,6 +109,7 @@ def search(query: str, top_k: int | None = None, video_id: str | None = None) ->
                 # Chroma returns cosine *distance*. Similarity is 1 - distance.
                 score=round(1.0 - float(distance), 4),
                 video_id=str(meta["video_id"]),
+                filename=str(meta.get("filename") or ""),
             )
         )
 

@@ -1,8 +1,9 @@
-"""FastAPI app: upload one video, then search inside it by meaning.
+"""FastAPI app: build a library of videos, then search across them by meaning.
 
-Two endpoints do the real work:
-    POST /upload  - save a video, transcribe it, index it (replaces any previous video)
-    POST /search  - natural-language query -> top-k chunks with timestamps
+    POST   /upload       - save a video, transcribe it, add it to the library
+    POST   /search       - natural-language query -> top-k chunks, across all videos
+    GET    /videos       - what is currently indexed
+    DELETE /videos/{id}  - remove one video
 
 The video itself is never streamed from here. The browser plays the file the user
 picked via an object URL, so there is no need for a video endpoint.
@@ -22,8 +23,8 @@ from pydantic import BaseModel, Field
 from . import config
 from .chunker import chunk_segments
 from .search import search as run_search
-from .store import clear_index, count_chunks, index_chunks
-from .transcribe import release_model, transcribe_video
+from .store import count_chunks, delete_video, index_chunks, list_videos
+from .transcribe import release_model, transcript_path, transcribe_video
 
 ALLOWED_SUFFIXES = {".mp4", ".mov", ".mkv", ".webm", ".m4v"}
 
@@ -43,7 +44,7 @@ app = FastAPI(title="Footage Finder API", version="1.0.0", lifespan=lifespan)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["http://localhost:3000", "http://127.0.0.1:3000"],
-    allow_methods=["GET", "POST"],
+    allow_methods=["GET", "POST", "DELETE"],
     allow_headers=["*"],
 )
 
@@ -54,6 +55,8 @@ app.add_middleware(
 class SearchRequest(BaseModel):
     query: str = Field(min_length=1, max_length=500)
     top_k: int = Field(default=config.TOP_K, ge=1, le=20)
+    # Omitted means "search the whole library".
+    video_id: str | None = Field(default=None, max_length=60)
 
 
 class ResultOut(BaseModel):
@@ -62,12 +65,33 @@ class ResultOut(BaseModel):
     end: float
     text: str
     score: float
+    video_id: str
+    filename: str
 
 
 class SearchResponse(BaseModel):
     query: str
     count: int
     results: list[ResultOut]
+
+
+class VideoOut(BaseModel):
+    video_id: str
+    filename: str
+    duration_seconds: float
+    chunk_count: int
+
+
+class VideoListResponse(BaseModel):
+    count: int
+    videos: list[VideoOut]
+
+
+class DeleteResponse(BaseModel):
+    video_id: str
+    chunks_removed: int
+    file_removed: bool
+    transcript_removed: bool
 
 
 class UploadResponse(BaseModel):
@@ -121,21 +145,24 @@ def upload(file: UploadFile = File(...)) -> UploadResponse:
         destination.unlink(missing_ok=True)
         raise HTTPException(status_code=400, detail="Uploaded file was empty.")
 
-    # Transcribe FIRST, then replace the index. Doing it the other way round means a
-    # failed transcription leaves the user with no index at all instead of the old one.
+    # Transcribe FIRST, then touch the index. Doing it the other way round means a
+    # failed transcription leaves the user with less than they started with.
     transcript = transcribe_video(destination, video_id)
 
     # Free Whisper before loading the embedding model; on this machine they do not
     # comfortably fit in RAM at the same time.
     release_model()
 
-    # One video at a time: the new upload replaces whatever was indexed before.
-    removed = clear_index()
-    if removed:
-        print(f"[api] replaced previous index ({removed} chunks)")
-
+    # The library is additive. index_chunks clears only THIS video_id, so uploading
+    # a second video keeps the first, and re-uploading the same filename replaces
+    # just that video's chunks.
     chunks = chunk_segments(transcript["segments"])
-    index_chunks(video_id, chunks)
+    index_chunks(
+        video_id,
+        chunks,
+        filename=destination.name,
+        duration_seconds=transcript["duration_seconds"],
+    )
 
     return UploadResponse(
         video_id=video_id,
@@ -152,12 +179,58 @@ def search(request: SearchRequest) -> SearchResponse:
     if count_chunks() == 0:
         raise HTTPException(status_code=409, detail="Nothing indexed yet. Upload a video first.")
 
-    hits = run_search(request.query, top_k=request.top_k)
+    hits = run_search(request.query, top_k=request.top_k, video_id=request.video_id)
     return SearchResponse(
         query=request.query,
         count=len(hits),
         results=[
-            ResultOut(rank=h.rank, start=h.start, end=h.end, text=h.text, score=h.score)
+            ResultOut(
+                rank=h.rank,
+                start=h.start,
+                end=h.end,
+                text=h.text,
+                score=h.score,
+                video_id=h.video_id,
+                filename=h.filename,
+            )
             for h in hits
         ],
+    )
+
+
+@app.get("/videos", response_model=VideoListResponse)
+def videos() -> VideoListResponse:
+    """What is in the library right now."""
+    found = list_videos()
+    return VideoListResponse(count=len(found), videos=[VideoOut(**v) for v in found])
+
+
+@app.delete("/videos/{video_id}", response_model=DeleteResponse)
+def remove_video(video_id: str) -> DeleteResponse:
+    """Remove one video: its chunks, its uploaded copy and its cached transcript.
+
+    The transcript goes too. Leaving it behind would be a trap, because a later
+    re-upload of the same name would look instant while actually serving a
+    transcript made with whatever settings were in force last time.
+    """
+    chunks_removed = delete_video(video_id)
+
+    file_removed = False
+    for candidate in config.UPLOADS_DIR.glob(f"{video_id}.*"):
+        if candidate.suffix.lower() in ALLOWED_SUFFIXES:
+            candidate.unlink(missing_ok=True)
+            file_removed = True
+
+    transcript = transcript_path(video_id)
+    transcript_removed = transcript.exists()
+    transcript.unlink(missing_ok=True)
+
+    if not (chunks_removed or file_removed or transcript_removed):
+        raise HTTPException(status_code=404, detail=f"No video '{video_id}'.")
+
+    return DeleteResponse(
+        video_id=video_id,
+        chunks_removed=chunks_removed,
+        file_removed=file_removed,
+        transcript_removed=transcript_removed,
     )

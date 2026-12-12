@@ -58,9 +58,22 @@ def get_collection():
     )
 
 
-def index_chunks(video_id: str, chunks: list[Chunk]) -> int:
-    """Store chunks for one video. Re-running replaces that video's chunks rather
-    than duplicating them, so ingest is safe to repeat."""
+def index_chunks(
+    video_id: str,
+    chunks: list[Chunk],
+    filename: str | None = None,
+    duration_seconds: float | None = None,
+) -> int:
+    """Store chunks for one video alongside any other videos already indexed.
+
+    Scoped deletion is what makes a library possible: only THIS video's chunks are
+    cleared, so re-uploading one video never disturbs the others. ids are
+    "<video_id>:<index>", so two videos cannot collide.
+
+    filename and duration are carried on every chunk because Chroma has nowhere
+    else to put per-video facts, and GET /videos reconstructs the library by
+    grouping chunks on video_id.
+    """
     if not chunks:
         return 0
 
@@ -79,12 +92,63 @@ def index_chunks(video_id: str, chunks: list[Chunk]) -> int:
         embeddings=embed_texts(texts),
         documents=texts,
         metadatas=[
-            {"video_id": video_id, "chunk_index": c.index, "start": c.start, "end": c.end}
+            {
+                "video_id": video_id,
+                "chunk_index": c.index,
+                "start": c.start,
+                "end": c.end,
+                # Chroma rejects None, so these always get a concrete value.
+                "filename": filename or "",
+                "duration_seconds": float(duration_seconds or 0.0),
+            }
             for c in chunks
         ],
     )
     print(f"[store] indexed {len(chunks)} chunks for '{video_id}'")
     return len(chunks)
+
+
+def list_videos() -> list[dict]:
+    """Every indexed video, rebuilt by grouping chunks on video_id.
+
+    There is no separate videos table: the chunks ARE the record of what is
+    indexed, so this can never disagree with what search can actually return.
+    """
+    collection = get_collection()
+    records = collection.get(include=["metadatas"])
+
+    videos: dict[str, dict] = {}
+    for meta in records["metadatas"] or []:
+        vid = str(meta.get("video_id", ""))
+        if not vid:
+            continue
+        entry = videos.setdefault(
+            vid,
+            {
+                "video_id": vid,
+                "filename": str(meta.get("filename") or ""),
+                "duration_seconds": float(meta.get("duration_seconds") or 0.0),
+                "chunk_count": 0,
+            },
+        )
+        entry["chunk_count"] += 1
+        # Older chunks were indexed before these fields existed; prefer any
+        # non-empty value we find rather than whichever chunk happened to be first.
+        if not entry["filename"] and meta.get("filename"):
+            entry["filename"] = str(meta["filename"])
+        if not entry["duration_seconds"] and meta.get("duration_seconds"):
+            entry["duration_seconds"] = float(meta["duration_seconds"])
+
+    return sorted(videos.values(), key=lambda v: v["video_id"])
+
+
+def delete_video(video_id: str) -> int:
+    """Remove one video's chunks, leaving every other video untouched."""
+    collection = get_collection()
+    ids = collection.get(where={"video_id": video_id}, include=[])["ids"]
+    if ids:
+        collection.delete(ids=ids)
+    return len(ids)
 
 
 def count_chunks(video_id: str | None = None) -> int:
