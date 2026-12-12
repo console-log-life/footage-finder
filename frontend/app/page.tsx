@@ -8,7 +8,9 @@ import UploadBox from "@/components/UploadBox";
 import VideoList from "@/components/VideoList";
 import VideoPlayer from "@/components/VideoPlayer";
 import {
+  downloadClip,
   listVideos,
+  momentsExportUrl,
   searchVideo,
   uploadVideo,
   type SearchResult,
@@ -38,6 +40,11 @@ export default function Home() {
   const [searchError, setSearchError] = useState<string | null>(null);
   const [searchedFor, setSearchedFor] = useState<string | null>(null);
   const [playbackNote, setPlaybackNote] = useState<string | null>(null);
+
+  // Cutting a clip re-encodes video and takes tens of seconds, so the rank being
+  // cut is tracked to disable the controls and show progress on that card.
+  const [clippingRank, setClippingRank] = useState<number | null>(null);
+  const [clipError, setClipError] = useState<string | null>(null);
 
   // Cleanup needs every URL ever created, but the unmount effect must not re-run
   // each time the map changes or it would revoke URLs that are still in use.
@@ -141,6 +148,7 @@ export default function Home() {
   const handleSearch = useCallback(async (query: string) => {
     setSearching(true);
     setSearchError(null);
+    setClipError(null);
     setActiveRank(null);
     setPlaybackNote(null);
     try {
@@ -197,7 +205,27 @@ export default function Home() {
     [objectUrls, activeFilename],
   );
 
+  /** Cut the moment out of the original file and download it as an MP4. */
+  const handleDownloadClip = useCallback(async (result: SearchResult) => {
+    setClippingRank(result.rank);
+    setClipError(null);
+    try {
+      await downloadClip(result, 2);
+    } catch (error) {
+      setClipError(
+        error instanceof Error ? `Clip failed: ${error.message}` : "Clip failed.",
+      );
+    } finally {
+      setClippingRank(null);
+    }
+  }, []);
+
   const loadedFilenames = new Set(objectUrls.keys());
+  // Clips are cut server-side from the original file, so only videos the server
+  // still has a path for can be exported.
+  const clippableVideoIds = new Set(
+    videos.filter((v) => v.has_source).map((v) => v.video_id),
+  );
   const activeSrc = activeFilename ? objectUrls.get(activeFilename) ?? null : null;
 
   return (
@@ -232,6 +260,7 @@ export default function Home() {
           />
 
           {searchError && <p className="text-sm text-red-600">{searchError}</p>}
+          {clipError && <p className="text-sm text-red-600">{clipError}</p>}
           {playbackNote && <p className="text-sm text-amber-700">{playbackNote}</p>}
 
           {searchedFor && !searching && results.length === 0 && !searchError && (
@@ -242,14 +271,30 @@ export default function Home() {
 
           {results.length > 0 && (
             <>
-              <p className="text-xs uppercase tracking-wide text-zinc-400">
-                {results.length} results — click one to jump
-              </p>
+              <div className="flex items-baseline justify-between gap-3">
+                <p className="text-xs uppercase tracking-wide text-zinc-400">
+                  {results.length} results — click one to jump
+                </p>
+                {/* A GET endpoint, so a plain download link is enough: no fetch,
+                    no blob, and the filename comes from the server. */}
+                {searchedFor && (
+                  <a
+                    href={momentsExportUrl(searchedFor, "csv", 20)}
+                    download
+                    className="shrink-0 text-xs font-medium text-zinc-600 underline decoration-zinc-300 underline-offset-2 hover:text-zinc-900"
+                  >
+                    Export moments (CSV)
+                  </a>
+                )}
+              </div>
               <ResultList
                 results={results}
                 activeRank={activeRank}
                 loadedFilenames={loadedFilenames}
+                clippableVideoIds={clippableVideoIds}
+                clippingRank={clippingRank}
                 onSelect={handleSelect}
+                onDownloadClip={handleDownloadClip}
               />
             </>
           )}

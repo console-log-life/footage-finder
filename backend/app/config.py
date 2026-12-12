@@ -23,6 +23,9 @@ DATA_DIR = BACKEND_DIR / "data"
 UPLOADS_DIR = DATA_DIR / "uploads"
 TRANSCRIPTS_DIR = DATA_DIR / "transcripts"
 CHROMA_DIR = DATA_DIR / "chroma"
+# Exported clips. Never inside the repo tree proper: these are derived media,
+# often from footage that is not ours to redistribute.
+CLIPS_DIR = DATA_DIR / "clips"
 SAMPLE_DIR = PROJECT_ROOT / "sample"
 
 # --- Transcription ---
@@ -98,5 +101,5 @@ CHROMA_COLLECTION = os.getenv("CHROMA_COLLECTION", "footage")
 TOP_K = int(os.getenv("TOP_K", "5"))
 
 # Create the data folders on import so no other module has to worry about it.
-for _d in (UPLOADS_DIR, TRANSCRIPTS_DIR, CHROMA_DIR):
+for _d in (UPLOADS_DIR, TRANSCRIPTS_DIR, CHROMA_DIR, CLIPS_DIR):
     _d.mkdir(parents=True, exist_ok=True)

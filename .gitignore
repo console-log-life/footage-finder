@@ -13,6 +13,7 @@ frontend/.env.local
 backend/data/uploads/*
 backend/data/transcripts/*
 backend/data/chroma/*
+backend/data/clips/*
 !backend/data/**/.gitkeep
 
 # --- Source video (large, and not ours to redistribute) ---

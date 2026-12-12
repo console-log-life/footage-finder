@@ -158,6 +158,11 @@ def list_videos() -> list[dict]:
     return sorted(videos.values(), key=lambda v: v["video_id"])
 
 
+def get_video(video_id: str) -> dict | None:
+    """One video's record, or None if nothing by that id is indexed."""
+    return next((v for v in list_videos() if v["video_id"] == video_id), None)
+
+
 def delete_video(video_id: str) -> int:
     """Remove one video's chunks, leaving every other video untouched."""
     collection = get_collection()

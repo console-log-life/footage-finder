@@ -97,6 +97,58 @@ export async function listVideos(): Promise<VideoListResponse> {
   return (await response.json()) as VideoListResponse;
 }
 
+/**
+ * Ask the backend to cut one moment out of the original file, then hand the
+ * resulting MP4 to the browser's downloader.
+ *
+ * This has to be a fetch rather than a plain link because /clip is a POST. The
+ * response is read into a blob, saved through a temporary anchor, and the object
+ * URL is revoked once the click has been dispatched.
+ */
+export async function downloadClip(
+  result: SearchResult,
+  paddingSeconds = 2,
+): Promise<void> {
+  const response = await fetch(`${API_URL}/clip`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      video_id: result.video_id,
+      start: result.start,
+      end: result.end,
+      padding_seconds: paddingSeconds,
+    }),
+  });
+  if (!response.ok) throw new Error(await readError(response));
+
+  const blob = await response.blob();
+  const url = URL.createObjectURL(blob);
+  const anchor = document.createElement("a");
+  anchor.href = url;
+  anchor.download = clipFilename(response, result);
+  document.body.appendChild(anchor);
+  anchor.click();
+  anchor.remove();
+  URL.revokeObjectURL(url);
+}
+
+/** Prefer the server's Content-Disposition filename; fall back to a readable one. */
+function clipFilename(response: Response, result: SearchResult): string {
+  const disposition = response.headers.get("Content-Disposition") ?? "";
+  const match = /filename="([^"]+)"/.exec(disposition);
+  if (match) return match[1];
+  return `${result.video_id}_${Math.floor(result.start)}-${Math.floor(result.end)}.mp4`;
+}
+
+/**
+ * URL for the moments export. A GET, so it can be a normal download link and the
+ * browser takes the filename from the server's Content-Disposition header.
+ */
+export function momentsExportUrl(query: string, format: "csv" | "json" = "csv", topK = 20) {
+  const params = new URLSearchParams({ query, format, top_k: String(topK) });
+  return `${API_URL}/moments/export?${params.toString()}`;
+}
+
 /** 95.4 -> "1:35" */
 export function formatTime(seconds: number): string {
   const whole = Math.max(0, Math.floor(seconds));

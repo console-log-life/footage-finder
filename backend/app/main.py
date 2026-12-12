@@ -11,19 +11,24 @@ picked via an object URL, so there is no need for a video endpoint.
 
 from __future__ import annotations
 
+import csv
+import io
+import json
 import re
 import shutil
 from contextlib import asynccontextmanager
 from pathlib import Path
 
-from fastapi import FastAPI, File, HTTPException, UploadFile
+from fastapi import FastAPI, File, HTTPException, Query, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import FileResponse, Response
 from pydantic import BaseModel, Field
 
 from . import config
 from .chunker import chunk_segments
+from .clipper import cut_clip
 from .search import search as run_search
-from .store import count_chunks, delete_video, index_chunks, list_videos
+from .store import count_chunks, delete_video, get_video, index_chunks, list_videos
 from .transcribe import release_model, transcript_path, transcribe_video
 
 ALLOWED_SUFFIXES = {".mp4", ".mov", ".mkv", ".webm", ".m4v"}
@@ -46,6 +51,10 @@ app.add_middleware(
     allow_origins=["http://localhost:3000", "http://127.0.0.1:3000"],
     allow_methods=["GET", "POST", "DELETE"],
     allow_headers=["*"],
+    # The browser cannot read Content-Disposition on a cross-origin response
+    # unless it is explicitly exposed, and that header carries the filename for
+    # clip and CSV downloads.
+    expose_headers=["Content-Disposition"],
 )
 
 
@@ -100,6 +109,15 @@ class DeleteResponse(BaseModel):
     chunks_removed: int
     file_removed: bool
     transcript_removed: bool
+
+
+class ClipRequest(BaseModel):
+    video_id: str = Field(min_length=1, max_length=120)
+    start: float = Field(ge=0)
+    end: float = Field(gt=0)
+    # A chunk boundary is where the chunker split the transcript, not where the
+    # sentence started, so a little room either side is usually wanted.
+    padding_seconds: float = Field(default=2.0, ge=0, le=30)
 
 
 class UploadResponse(BaseModel):
@@ -254,4 +272,105 @@ def remove_video(video_id: str) -> DeleteResponse:
         chunks_removed=chunks_removed,
         file_removed=file_removed,
         transcript_removed=transcript_removed,
+    )
+
+
+# Sync def: cutting a clip re-encodes video and blocks for tens of seconds.
+# FastAPI runs sync endpoints in a worker thread, keeping the event loop free.
+@app.post("/clip")
+def clip(request: ClipRequest) -> FileResponse:
+    """Cut one moment out of the original file and return it as an MP4."""
+    if request.end <= request.start:
+        raise HTTPException(status_code=422, detail="end must be after start.")
+
+    video = get_video(request.video_id)
+    if video is None:
+        raise HTTPException(status_code=404, detail=f"No video '{request.video_id}'.")
+
+    # Only videos ingested by path can be clipped. Browser uploads are copied
+    # into data/uploads, but the big datasets deliberately are not copied at all,
+    # so "we have chunks for it" does not imply "we have the file".
+    source = Path(video["source_path"]) if video["source_path"] else None
+    if source is None:
+        raise HTTPException(
+            status_code=409,
+            detail=(
+                f"'{request.video_id}' has no original file on this machine. Only "
+                "videos ingested by path (scripts/ingest.py) can be clipped."
+            ),
+        )
+    if not source.exists():
+        raise HTTPException(
+            status_code=410,
+            detail=f"The original file for '{request.video_id}' has moved or been deleted.",
+        )
+
+    stem = f"{request.video_id}_{int(request.start)}-{int(request.end)}"
+    destination = config.CLIPS_DIR / f"{stem}.mp4"
+    try:
+        info = cut_clip(
+            source, destination, request.start, request.end, request.padding_seconds
+        )
+    except (ValueError, FileNotFoundError) as error:
+        raise HTTPException(status_code=400, detail=str(error)) from error
+
+    print(
+        f"[api] clip {stem}: {info['method']}, "
+        f"{info['actual_duration']}s in {info['took_seconds']}s"
+    )
+    return FileResponse(
+        path=destination,
+        media_type="video/mp4",
+        filename=f"{stem}.mp4",
+        headers={
+            # Surfaced so a caller can tell an exact cut from a keyframe-aligned one.
+            "X-Clip-Method": info["method"],
+            "X-Clip-Duration": str(info["actual_duration"]),
+        },
+    )
+
+
+@app.get("/moments/export")
+def export_moments(
+    query: str = Query(min_length=1, max_length=500),
+    format: str = Query(default="csv", pattern="^(csv|json)$"),
+    top_k: int = Query(default=20, ge=1, le=100),
+    video_id: str | None = Query(default=None, max_length=120),
+) -> Response:
+    """Run a search and return the moments as a list an editor can work from."""
+    hits = run_search(query, top_k=top_k, video_id=video_id)
+    rows = [
+        {
+            "filename": h.filename,
+            "video_id": h.video_id,
+            "start": round(h.start, 2),
+            "end": round(h.end, 2),
+            "score": h.score,
+            "text": h.text.strip(),
+        }
+        for h in hits
+    ]
+
+    slug = re.sub(r"[^A-Za-z0-9]+", "_", query).strip("_").lower()[:40] or "moments"
+
+    if format == "json":
+        return Response(
+            content=json.dumps({"query": query, "count": len(rows), "moments": rows}, indent=2),
+            media_type="application/json",
+            headers={"Content-Disposition": f'attachment; filename="{slug}.json"'},
+        )
+
+    # csv.writer with newline="" into a StringIO: quoting is the whole point here,
+    # since transcript text is full of commas and quotation marks.
+    buffer = io.StringIO(newline="")
+    writer = csv.writer(buffer, lineterminator="\r\n")
+    writer.writerow(["filename", "video_id", "start_seconds", "end_seconds", "score", "text"])
+    for row in rows:
+        writer.writerow(
+            [row["filename"], row["video_id"], row["start"], row["end"], row["score"], row["text"]]
+        )
+    return Response(
+        content=buffer.getvalue(),
+        media_type="text/csv; charset=utf-8",
+        headers={"Content-Disposition": f'attachment; filename="{slug}.csv"'},
     )

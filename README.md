@@ -144,6 +144,39 @@ embeddings from the cached transcript (fast — use this after changing chunk si
 
 ---
 
+## Clip export
+
+Finding the moment is only half the job for an editor; they then have to get it out
+of the file. Two endpoints do that.
+
+`POST /clip` cuts one moment from the original video and returns an MP4:
+
+```powershell
+curl.exe -X POST http://127.0.0.1:8000/clip -H "Content-Type: application/json" `
+  -d '{"video_id":"OSIRIS-REx_Interview_Tim_Haltigin","start":199.54,"end":231.59,"padding_seconds":2}' `
+  -o clip.mp4
+```
+
+Cutting is done with [PyAV](https://pyav.org) (no ffmpeg binary needed). A stream
+copy is tried first because it is near-instant, but it can only start on a
+keyframe; if the nearest keyframe is more than 0.25s before the requested start,
+that clip alone is re-encoded so the cut lands where it was asked to. The response
+headers `X-Clip-Method` and `X-Clip-Duration` say which happened.
+
+Only videos the server still has the original file for can be clipped — in
+practice, the ones ingested by path with `scripts/ingest.py`. Anything else gets a
+409 explaining why, rather than a broken download. Clips are written to
+`backend/data/clips/`, which is gitignored.
+
+`GET /moments/export?query=...&format=csv|json` runs the search and returns the hits
+as a list — filename, video_id, start, end, score, text — for pasting into a shot
+list or a spreadsheet.
+
+In the UI, each result has a **Download clip** link, and **Export moments (CSV)**
+sits above the result list.
+
+---
+
 ## Test footage
 
 Interview footage: NASA's Goddard Space Flight Center (OSIRIS-REx Interview
@@ -346,7 +379,9 @@ footage-finder/
 │  │  ├─ chunker.py             segments -> ~30s overlapping windows
 │  │  ├─ store.py               embeddings + ChromaDB
 │  │  ├─ search.py              query -> ranked results
-│  │  └─ main.py                FastAPI: /upload /search /videos /health
+│  │  ├─ clipper.py             cut one moment out of the original file (PyAV)
+│  │  └─ main.py                FastAPI: /upload /search /videos /clip
+│  │                             /moments/export /health
 │  ├─ scripts/
 │  │  ├─ ingest.py              CLI: transcribe + chunk + index
 │  │  ├─ search_cli.py          CLI: search
@@ -354,7 +389,7 @@ footage-finder/
 │  │  └─ make_review_doc.py     CLI: regenerate the review doc
 │  ├─ eval.json                 10 queries + expected ranges (sample video)
 │  ├─ evals/TEMPLATE.json       starting point for your own eval files
-│  └─ data/                     transcripts, chroma, uploads (all gitignored)
+│  └─ data/                     transcripts, chroma, uploads, clips (all gitignored)
 └─ frontend/
    ├─ app/page.tsx              the single screen
    ├─ components/               UploadBox, SearchBar, ResultList, VideoList,
