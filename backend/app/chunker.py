@@ -69,7 +69,7 @@ def chunk_segments(
                 )
         start += stride
 
-    return _merge_short_chunks(chunks)
+    return _drop_near_empty(_merge_short_chunks(chunks))
 
 
 def _merge_short_chunks(
@@ -117,6 +117,27 @@ def _merge_short_chunks(
     for i, chunk in enumerate(merged):
         chunk.index = i
     return merged
+
+
+def _drop_near_empty(chunks: list[Chunk], min_chars: int | None = None) -> list[Chunk]:
+    """Discard chunks with too little text to carry meaning.
+
+    Length in seconds is not the same as content: a 30s window over a video's
+    closing "room tone" is long but says nothing. Embedding it anyway produces a
+    vector that can out-rank real answers on vague queries, so it is dropped.
+    """
+    minimum = min_chars if min_chars is not None else config.MIN_CHUNK_CHARS
+    if minimum <= 0:
+        return chunks
+
+    kept = [c for c in chunks if len(c.text.strip()) >= minimum]
+    dropped = len(chunks) - len(kept)
+    if dropped:
+        print(f"[chunker] dropped {dropped} near-empty chunk(s) (under {minimum} chars)")
+
+    for i, chunk in enumerate(kept):
+        chunk.index = i
+    return kept
 
 
 def chunks_to_dicts(chunks: list[Chunk]) -> list[dict]:

@@ -95,6 +95,23 @@ export default function Home() {
       setActiveFilename(file.name);
       setPlaybackNote(null);
 
+      // Already indexed? Then picking the file was only ever about getting an
+      // object URL to play it with. Re-uploading would re-send the whole file
+      // and re-transcribe content the server already has - several minutes and,
+      // for the NASA interviews, the better part of a gigabyte each. Name plus
+      // exact byte count is a good enough identity check for local files.
+      const known = videos.find(
+        (v) => v.filename === file.name && v.size_bytes === file.size,
+      );
+      if (known) {
+        setStatus("ready");
+        setMessage(
+          `${file.name} is already indexed (${known.chunk_count} chunks). ` +
+            `Loaded for playback without re-uploading.`,
+        );
+        return;
+      }
+
       setStatus("indexing");
       setMessage(
         `Transcribing and indexing ${file.name} on your machine. This takes a few minutes.`,
@@ -118,7 +135,7 @@ export default function Home() {
         );
       }
     },
-    [refreshVideos],
+    [refreshVideos, videos],
   );
 
   const handleSearch = useCallback(async (query: string) => {

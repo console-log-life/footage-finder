@@ -63,6 +63,8 @@ def index_chunks(
     chunks: list[Chunk],
     filename: str | None = None,
     duration_seconds: float | None = None,
+    source_path: str | None = None,
+    size_bytes: int | None = None,
 ) -> int:
     """Store chunks for one video alongside any other videos already indexed.
 
@@ -100,6 +102,14 @@ def index_chunks(
                 # Chroma rejects None, so these always get a concrete value.
                 "filename": filename or "",
                 "duration_seconds": float(duration_seconds or 0.0),
+                # Where the original file lives, when it was ingested by path.
+                # Clip export needs it, and an uploaded copy is not good enough:
+                # multi-hundred-MB files are deliberately never copied into
+                # data/uploads. Empty means "we do not have the original".
+                "source_path": source_path or "",
+                # Lets the UI recognise a file the user re-picks without
+                # re-uploading hundreds of MB to re-transcribe what we already have.
+                "size_bytes": int(size_bytes or 0),
             }
             for c in chunks
         ],
@@ -128,6 +138,8 @@ def list_videos() -> list[dict]:
                 "video_id": vid,
                 "filename": str(meta.get("filename") or ""),
                 "duration_seconds": float(meta.get("duration_seconds") or 0.0),
+                "source_path": str(meta.get("source_path") or ""),
+                "size_bytes": int(meta.get("size_bytes") or 0),
                 "chunk_count": 0,
             },
         )
@@ -138,6 +150,10 @@ def list_videos() -> list[dict]:
             entry["filename"] = str(meta["filename"])
         if not entry["duration_seconds"] and meta.get("duration_seconds"):
             entry["duration_seconds"] = float(meta["duration_seconds"])
+        if not entry["source_path"] and meta.get("source_path"):
+            entry["source_path"] = str(meta["source_path"])
+        if not entry["size_bytes"] and meta.get("size_bytes"):
+            entry["size_bytes"] = int(meta["size_bytes"])
 
     return sorted(videos.values(), key=lambda v: v["video_id"])
 

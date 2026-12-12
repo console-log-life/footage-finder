@@ -1,32 +1,38 @@
-"""Generate docs/transcript_for_review.md so a human can check eval.json by eye.
+"""Generate a review document so a human can check an eval file by eye.
 
-The eval queries and their expected time ranges were drafted by an AI reading the
-transcript, never by anyone watching the video. That makes them unverified by
-construction: if Whisper misheard a sentence, a query can be "correct" against the
-transcript and wrong against the footage.
+An eval is only as good as its expected ranges, and those are easy to get wrong:
+a chapter marker can be a few seconds out, a query can be answered in two places,
+and a transcript can mishear the very word a query depends on. None of that is
+visible from the accuracy number alone.
 
-This script lays the two side by side - every chunk with its timestamps, then each
-eval query next to the chunk text its expected range actually covers - so the
-author can scrub to those timestamps and judge. It deliberately marks nothing as
-verified; that is a human's call.
+This lays the pieces side by side - every chunk with its timestamps, then each
+query next to the chunk text its expected range actually covers - so the ranges
+can be judged against the footage. It marks nothing as verified; that is a
+human's call.
 
+    # default: the sample video against backend/eval.json
     .venv\\Scripts\\python.exe backend/scripts/make_review_doc.py
+
+    # several videos into one document
+    .venv\\Scripts\\python.exe backend/scripts/make_review_doc.py \\
+        --video-id OSIRIS-REx_Interviews_Dante_Lauretta \\
+        --video-id OSIRIS-REx_Interview_Jason_Dworkin \\
+        --eval-file evals/nasa.json --out docs/nasa_transcripts_for_review.md
 """
 
 from __future__ import annotations
 
+import argparse
 import json
 import sys
 from pathlib import Path
 
 BACKEND_DIR = Path(__file__).resolve().parent.parent
+PROJECT_ROOT = BACKEND_DIR.parent
 sys.path.insert(0, str(BACKEND_DIR))
 
 from app import chunker, config  # noqa: E402
 from app.transcribe import load_transcript  # noqa: E402
-
-OUT = BACKEND_DIR.parent / "docs" / "transcript_for_review.md"
-VIDEO_ID = "sample"
 
 
 def ts(seconds: float) -> str:
@@ -39,124 +45,205 @@ def overlaps(a_start: float, a_end: float, b_start: float, b_end: float) -> bool
     return a_start < b_end and a_end > b_start
 
 
+def expected_ranges(item: dict, default_video_id: str | None) -> list[tuple[str | None, float, float]]:
+    """Normalise both eval formats into (video_id, start, end) triples.
+
+    Older files carry a single expected_start/expected_end. Newer ones carry an
+    "expected" list, because a question can be answered properly in more than one
+    place, and across more than one video.
+    """
+    raw = item.get("expected")
+    if raw:
+        out = []
+        for entry in raw:
+            if isinstance(entry, dict):
+                out.append((entry.get("video_id", default_video_id),
+                            float(entry["start"]), float(entry["end"])))
+            else:
+                vid, start, end = entry
+                out.append((vid, float(start), float(end)))
+        return out
+    if "expected_start" in item:
+        return [(item.get("video_id", default_video_id),
+                 float(item["expected_start"]), float(item["expected_end"]))]
+    return []
+
+
 def main() -> int:
-    transcript = load_transcript(VIDEO_ID)
-    segments = transcript["segments"]
-    chunks = chunker.chunk_segments(segments)
-    eval_data = json.loads((BACKEND_DIR / "eval.json").read_text(encoding="utf-8"))
+    parser = argparse.ArgumentParser(description="Build a transcript review document.")
+    parser.add_argument("--video-id", action="append", dest="video_ids",
+                        help="repeatable; defaults to 'sample'")
+    parser.add_argument("--eval-file", default=str(BACKEND_DIR / "eval.json"))
+    parser.add_argument("--out", default=str(PROJECT_ROOT / "docs" / "transcript_for_review.md"))
+    parser.add_argument("--alias", action="append", default=[], metavar="SHORT=VIDEO_ID",
+                        help="repeatable; resolves short names used in the eval file")
+    args = parser.parse_args()
+
+    video_ids = args.video_ids or ["sample"]
+    aliases = dict(a.split("=", 1) for a in args.alias)
+
+    eval_path = Path(args.eval_file)
+    if not eval_path.is_absolute():
+        eval_path = BACKEND_DIR / eval_path
+    eval_data = json.loads(eval_path.read_text(encoding="utf-8"))
+    default_video_id = eval_data.get("video_id")
+    file_aliases = {**eval_data.get("_video_ids", {}), **aliases}
+
+    loaded = {}
+    for vid in video_ids:
+        transcript = load_transcript(vid)
+        loaded[vid] = {
+            "transcript": transcript,
+            "segments": transcript["segments"],
+            "chunks": chunker.chunk_segments(transcript["segments"]),
+        }
+
+    def resolve(name: str | None) -> str | None:
+        """Turn a short name from the eval file into a real video_id."""
+        if name is None:
+            return None
+        return file_aliases.get(name, name)
 
     lines: list[str] = []
     add = lines.append
 
     add("# Transcript for review")
     add("")
-    add("**Expected ranges were checked against transcript segment timestamps and")
-    add("audio pause boundaries (see `backend/eval.json`). The yes/no boxes below are")
-    add("for a manual watch-through, which has not been done yet.**")
+    # The provenance claim belongs to the eval file, not to this script: ranges
+    # drafted from a transcript and ranges taken from published chapter markers
+    # are not the same kind of evidence and must not be described as if they were.
+    status = eval_data.get("_status")
+    if status:
+        add(f"**Status of `{eval_path.name}`:** {status}")
+        add("")
+    add("Any yes/no boxes below are for a manual watch-through. **Nothing here is")
+    add("marked as verified by this script.**")
     add("")
-    add("Generated by `backend/scripts/make_review_doc.py`.")
-    add("")
-    add("| | |")
-    add("|---|---|")
-    add(f"| Video | `sample/sample.mp4` |")
-    add(f"| Whisper model | `{transcript.get('whisper_model')}` |")
-    add(f"| Vocabulary prompt | {'yes' if transcript.get('initial_prompt') else 'no'} |")
-    add(f"| Duration | {transcript.get('duration_seconds')}s |")
-    add(f"| Segments | {len(segments)} |")
-    add(f"| Chunks | {len(chunks)} |")
-    add(f"| Chunk window / overlap | {config.CHUNK_SECONDS}s / {config.CHUNK_OVERLAP_SECONDS}s |")
-    add(f"| Minimum chunk length | {config.MIN_CHUNK_SECONDS}s |")
-    add("")
-    add("Transcription errors are expected and are listed in the README. Where the")
-    add("transcript misheard a word, search cannot find that word.")
+    add(f"Generated by `backend/scripts/make_review_doc.py` from `{eval_path.name}`.")
     add("")
 
-    # --- Part 1: every chunk ---
+    add("| video | model | prompt | duration | segments | chunks |")
+    add("|---|---|---|---|---|---|")
+    for vid, data in loaded.items():
+        tr = data["transcript"]
+        add(
+            f"| `{vid}` | {tr.get('whisper_model')} | "
+            f"{'yes' if tr.get('initial_prompt') else 'no'} | "
+            f"{tr.get('duration_seconds')}s | {len(data['segments'])} | {len(data['chunks'])} |"
+        )
+    add("")
+    add(f"Chunk window {config.CHUNK_SECONDS}s, overlap {config.CHUNK_OVERLAP_SECONDS}s, "
+        f"minimum {config.MIN_CHUNK_SECONDS}s and {config.MIN_CHUNK_CHARS} characters.")
+    add("")
+    add("Transcription errors are expected. Where the transcript misheard a word,")
+    add("search cannot find that word.")
+    add("")
+
+    # --- Part 1: chunks ---
     add("## 1. Chunks (what is actually searched)")
     add("")
     add("A search result always points at one of these. Chunks overlap by design, so")
     add("the same sentence can appear in two of them.")
     add("")
-    add("| # | Start - End | Length | Text |")
-    add("|---|---|---|---|")
-    for c in chunks:
-        text = c.text.replace("|", "\\|").strip()
-        add(f"| {c.index} | {ts(c.start)} - {ts(c.end)} | {c.end - c.start:.0f}s | {text} |")
-    add("")
+    for vid, data in loaded.items():
+        add(f"### `{vid}`")
+        add("")
+        add("| # | Start - End | Length | Text |")
+        add("|---|---|---|---|")
+        for c in data["chunks"]:
+            text = c.text.replace("|", "\\|").strip()
+            add(f"| {c.index} | {ts(c.start)} - {ts(c.end)} | {c.end - c.start:.0f}s | {text} |")
+        add("")
 
-    # --- Part 2: eval queries against the chunks their range covers ---
+    # --- Part 2: queries ---
+    queries = eval_data.get("queries", [])
     add("## 2. Eval queries, each against the chunk text in its expected range")
     add("")
-    add("For each query: the range `eval.json` claims is correct, and the chunk text")
-    add("that range overlaps. **Scrub to the timestamps and decide for yourself**")
-    add("whether the expected range really answers the query.")
-    add("")
-    add("Check two separate things:")
-    add("")
-    add("1. Does the video at that range actually answer the query?")
-    add("2. Is this the *only* part of the video that answers it? If another passage")
-    add("   answers it equally well, the query is ambiguous and a \"miss\" may be unfair.")
-    add("")
-
-    queries = eval_data["queries"]
-    for q in queries:
-        start, end = float(q["expected_start"]), float(q["expected_end"])
-        add(f"### Q{q['id']} ({q.get('type', '?')}) - “{q['query']}”")
+    if not queries:
+        add("`" + eval_path.name + "` has no queries yet. Write them against the chunk")
+        add("tables above, then re-run this script to see each one lined up with the")
+        add("text its expected range covers.")
         add("")
-        add(f"- **Expected range:** `{ts(start)} - {ts(end)}` ({start:.2f}s - {end:.2f}s)")
-        if q.get("note"):
-            add(f"- **Drafting note:** {q['note']}")
-        add(f"- **Verified against the video:** ( ) yes  ( ) no  - *you fill this in*")
+    else:
+        add("For each query: the range the eval file claims is correct, and the chunk")
+        add("text that range overlaps. **Scrub to the timestamps and decide for")
+        add("yourself** whether the expected range really answers the query.")
         add("")
-
-        covering = [c for c in chunks if overlaps(start, end, c.start, c.end)]
-        if covering:
-            add("Chunks the eval would accept as correct:")
-            add("")
-            for c in covering:
-                add(f"- **chunk {c.index}** `{ts(c.start)} - {ts(c.end)}`: {c.text.strip()}")
-        else:
-            add("> **WARNING: no chunk overlaps this range at all.** This query can")
-            add("> never be scored correct. Either the range is wrong or the chunking")
-            add("> changed since it was drafted.")
+        add("Check two separate things:")
         add("")
-
-        exact = [
-            s for s in segments if overlaps(start, end, float(s["start"]), float(s["end"]))
-        ]
-        if exact:
-            add("Raw transcript words actually spoken inside that range:")
+        add("1. Does the video at that range actually answer the query?")
+        add("2. Is this the *only* part that answers it? If another passage answers it")
+        add("   equally well, a \"miss\" there may be unfair.")
+        add("")
+        for q in queries:
+            add(f"### Q{q.get('id', '?')} ({q.get('type', '?')}) - “{q['query']}”")
             add("")
-            add("> " + " ".join(s["text"].strip() for s in exact))
+            add("- **Verified against the video:** ( ) yes  ( ) no  - *you fill this in*")
             add("")
+            for name, start, end in expected_ranges(q, default_video_id):
+                vid = resolve(name)
+                add(f"**Expected:** `{vid}` `{ts(start)} - {ts(end)}` ({start:.0f}s - {end:.0f}s)")
+                add("")
+                data = loaded.get(vid)
+                if data is None:
+                    add(f"> Transcript for `{vid}` was not loaded, so nothing can be shown.")
+                    add("")
+                    continue
 
-    # --- Part 3: raw segments, for scrubbing ---
+                covering = [c for c in data["chunks"] if overlaps(start, end, c.start, c.end)]
+                if covering:
+                    for c in covering:
+                        add(f"- **chunk {c.index}** `{ts(c.start)} - {ts(c.end)}`: {c.text.strip()}")
+                else:
+                    add("> **WARNING: no chunk overlaps this range at all.** This query can")
+                    add("> never be scored correct against this video.")
+                add("")
+
+                spoken = [
+                    s for s in data["segments"]
+                    if overlaps(start, end, float(s["start"]), float(s["end"]))
+                ]
+                if spoken:
+                    add("Words actually spoken inside that range:")
+                    add("")
+                    add("> " + " ".join(s["text"].strip() for s in spoken))
+                    add("")
+
+    # --- Part 3: raw segments ---
     add("## 3. Raw transcript segments")
     add("")
     add("Finer-grained than chunks. Use this to locate a sentence quickly.")
     add("")
-    add("| Start - End | Text |")
-    add("|---|---|")
-    for s in segments:
-        text = s["text"].replace("|", "\\|").strip()
-        add(f"| {ts(float(s['start']))} - {ts(float(s['end']))} | {text} |")
-    add("")
+    for vid, data in loaded.items():
+        add(f"### `{vid}`")
+        add("")
+        add("| Start - End | Text |")
+        add("|---|---|")
+        for s in data["segments"]:
+            text = s["text"].replace("|", "\\|").strip()
+            add(f"| {ts(float(s['start']))} - {ts(float(s['end']))} | {text} |")
+        add("")
 
-    OUT.parent.mkdir(parents=True, exist_ok=True)
-    OUT.write_text("\n".join(lines), encoding="utf-8")
-    print(f"wrote {OUT}")
-    print(f"  {len(chunks)} chunks, {len(segments)} segments, {len(queries)} eval queries")
+    out_path = Path(args.out)
+    if not out_path.is_absolute():
+        out_path = PROJECT_ROOT / out_path
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    out_path.write_text("\n".join(lines), encoding="utf-8")
 
-    orphans = [
-        q["id"]
-        for q in queries
-        if not any(
-            overlaps(float(q["expected_start"]), float(q["expected_end"]), c.start, c.end)
-            for c in chunks
-        )
-    ]
+    print(f"wrote {out_path}")
+    for vid, data in loaded.items():
+        print(f"  {vid}: {len(data['chunks'])} chunks, {len(data['segments'])} segments")
+    print(f"  {len(queries)} eval queries")
+
+    orphans = []
+    for q in queries:
+        for name, start, end in expected_ranges(q, default_video_id):
+            vid = resolve(name)
+            data = loaded.get(vid)
+            if data and not any(overlaps(start, end, c.start, c.end) for c in data["chunks"]):
+                orphans.append((q.get("id"), vid))
     if orphans:
-        print(f"  WARNING: queries with no overlapping chunk: {orphans}")
+        print(f"  WARNING: expected ranges overlapping no chunk: {orphans}")
     return 0
 
 

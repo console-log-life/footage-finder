@@ -18,6 +18,9 @@ export type VideoInfo = {
   filename: string;
   duration_seconds: number;
   chunk_count: number;
+  size_bytes: number;
+  /** Server still knows where the original file is, so clips can be cut from it. */
+  has_source: boolean;
 };
 
 export type VideoListResponse = {

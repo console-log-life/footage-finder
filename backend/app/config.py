@@ -79,6 +79,13 @@ CHUNK_OVERLAP_SECONDS = float(os.getenv("CHUNK_OVERLAP_SECONDS", "5"))
 # shorter than this gets merged into its neighbour instead.
 MIN_CHUNK_SECONDS = float(os.getenv("MIN_CHUNK_SECONDS", "8"))
 
+# A chunk can be long enough in time and still carry almost no words: trailing
+# "room tone", a held silence, or one of Whisper's hallucinated fillers. Such a
+# chunk embeds to a vector that matches weak queries surprisingly well, so it is
+# dropped rather than indexed. The real defence is vad_filter=True during
+# transcription; this is the backstop for when that lets something through.
+MIN_CHUNK_CHARS = int(os.getenv("MIN_CHUNK_CHARS", "30"))
+
 # Overlapping windows mean two results can describe nearly the same moment
 # (1:11-1:46 and 1:39-2:15). Past this much overlap they are treated as the same
 # moment and only the better-scoring one is shown. Measured against the SHORTER

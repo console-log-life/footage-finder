@@ -144,6 +144,21 @@ embeddings from the cached transcript (fast — use this after changing chunk si
 
 ---
 
+## Test footage
+
+Interview footage: NASA's Goddard Space Flight Center (OSIRIS-REx Interview
+Clips) — <https://svs.gsfc.nasa.gov/cgi-bin/details.cgi?aid=12347>
+
+Three interview clips, about 28 minutes in total, are used to test the system on
+real footage rather than on material made for it. **The video files are not
+included in this repo**; `datasets/README.md` records what they are and where to
+get them.
+
+This project was tested on public NASA interview footage. NASA has not reviewed,
+approved or endorsed this project.
+
+---
+
 ## Test sample
 
 `sample/sample.mp4` is the 3-minute portrait video every number in this README was

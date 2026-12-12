@@ -74,6 +74,10 @@ def main() -> int:
         chunks,
         filename=video_path.name,
         duration_seconds=data.get("duration_seconds"),
+        # Ingesting by path deliberately does NOT copy the file. Recording the
+        # resolved path is what lets clip export reach the original later.
+        source_path=str(video_path.resolve()),
+        size_bytes=video_path.stat().st_size if video_path.exists() else None,
     )
 
     print(

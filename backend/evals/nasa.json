@@ -1,0 +1,19 @@
+{
+  "_status": "No queries yet. To be written by the author while watching the footage, using docs/nasa_transcripts_for_review.md.",
+  "_footage": "Three OSIRIS-REx interview clips from NASA's Goddard Space Flight Center. See datasets/README.md for sources. The video files are not in this repo.",
+  "_scoring": "A result counts as correct if it is from an accepted video and its [start, end] overlaps an accepted range.",
+  "_video_ids": {
+    "lauretta": "OSIRIS-REx_Interviews_Dante_Lauretta",
+    "dworkin": "OSIRIS-REx_Interview_Jason_Dworkin",
+    "haltigin": "OSIRIS-REx_Interview_Tim_Haltigin"
+  },
+  "_notes": [
+    "Short names above exist so queries stay readable. The runner resolves them to",
+    "the real video_ids, which are the source filenames without the extension.",
+    "Each query's \"expected\" is a LIST of acceptable {video_id, start, end}. A",
+    "result is correct if it matches any one of them. Several of these interviews",
+    "cover the same ground, so one question can be answered well in more than one",
+    "place, and scoring only the first would punish a correct answer."
+  ],
+  "queries": []
+}

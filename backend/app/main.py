@@ -80,6 +80,14 @@ class VideoOut(BaseModel):
     filename: str
     duration_seconds: float
     chunk_count: int
+    # Lets the browser recognise a file the user re-picks: same name and same
+    # byte count means it is already indexed, so the upload can be skipped
+    # instead of re-sending hundreds of MB to re-transcribe known content.
+    size_bytes: int
+    # Whether the server still knows where the original file is. Reported as a
+    # flag rather than the path itself: the browser has no use for a server-side
+    # filesystem path, and publishing one invites trouble.
+    has_source: bool
 
 
 class VideoListResponse(BaseModel):
@@ -202,7 +210,20 @@ def search(request: SearchRequest) -> SearchResponse:
 def videos() -> VideoListResponse:
     """What is in the library right now."""
     found = list_videos()
-    return VideoListResponse(count=len(found), videos=[VideoOut(**v) for v in found])
+    return VideoListResponse(
+        count=len(found),
+        videos=[
+            VideoOut(
+                video_id=v["video_id"],
+                filename=v["filename"],
+                duration_seconds=v["duration_seconds"],
+                chunk_count=v["chunk_count"],
+                size_bytes=v["size_bytes"],
+                has_source=bool(v["source_path"]),
+            )
+            for v in found
+        ],
+    )
 
 
 @app.delete("/videos/{video_id}", response_model=DeleteResponse)
