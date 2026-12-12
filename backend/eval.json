@@ -1,0 +1,94 @@
+{
+  "_status": "DRAFT - to be verified by the author by watching the video",
+  "_warning": [
+    "These queries and expected timestamp ranges were drafted from the",
+    "Whisper transcript, not by watching the video. The author must verify every",
+    "range against the actual footage before quoting these numbers anywhere.",
+    "Because the queries were written from the same transcript the system indexes,",
+    "the resulting accuracy is OPTIMISTIC and not a fair measure of real-world use."
+  ],
+  "_scoring": "A result counts as correct if its [start, end] overlaps the expected range at all.",
+  "video_id": "sample",
+  "queries": [
+    {
+      "id": 1,
+      "query": "how did you stop users being billed more than once",
+      "expected_start": 90.14,
+      "expected_end": 115.2,
+      "type": "paraphrase",
+      "targets": "finding the repeated webhook and fixing it by storing the payment ID"
+    },
+    {
+      "id": 2,
+      "query": "what stops two withdrawals at the same time from messing up the amount",
+      "expected_start": 51.92,
+      "expected_end": 64.12,
+      "type": "paraphrase",
+      "targets": "making the balance update a single atomic database operation"
+    },
+    {
+      "id": 3,
+      "query": "which tools and storage technology did you build it with",
+      "expected_start": 20.26,
+      "expected_end": 33.32,
+      "type": "paraphrase",
+      "targets": "React, Next.js, Node.js, MongoDB, Razorpay"
+    },
+    {
+      "id": 4,
+      "query": "what kind of job is she hoping to get",
+      "expected_start": 125.36,
+      "expected_end": 136.56,
+      "type": "paraphrase",
+      "targets": "summer 2027 internship, ideally at a startup"
+    },
+    {
+      "id": 5,
+      "query": "how did she figure out what was going wrong",
+      "expected_start": 83.08,
+      "expected_end": 99.64,
+      "type": "paraphrase",
+      "targets": "checked server logs and tested in Razorpay test mode"
+    },
+    {
+      "id": 6,
+      "query": "what does this app actually let people do",
+      "expected_start": 13.66,
+      "expected_end": 20.26,
+      "type": "paraphrase",
+      "targets": "sign up, add money to a wallet, send money to other users"
+    },
+    {
+      "id": 7,
+      "query": "what principle did the bug teach her",
+      "expected_start": 117.46,
+      "expected_end": 125.36,
+      "type": "paraphrase",
+      "targets": "payment systems must be idempotent"
+    },
+    {
+      "id": 8,
+      "query": "what skills does she want to improve soon",
+      "expected_start": 153.42,
+      "expected_end": 165.48,
+      "type": "paraphrase",
+      "targets": "system design, search and retrieval systems, cleaner tested code"
+    },
+    {
+      "id": 9,
+      "query": "idempotent payment systems",
+      "expected_start": 117.46,
+      "expected_end": 125.36,
+      "type": "keyword",
+      "targets": "the idempotency lesson, stated in those words"
+    },
+    {
+      "id": 10,
+      "query": "Footage Finder meaning based search inside a video",
+      "expected_start": 165.48,
+      "expected_end": 176.18,
+      "type": "keyword",
+      "targets": "the closing mention of this project"
+    }
+  ]
+}
