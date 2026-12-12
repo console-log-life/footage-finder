@@ -69,7 +69,54 @@ def chunk_segments(
                 )
         start += stride
 
-    return chunks
+    return _merge_short_chunks(chunks)
+
+
+def _merge_short_chunks(
+    chunks: list[Chunk], min_seconds: float | None = None
+) -> list[Chunk]:
+    """Fold chunks shorter than MIN_CHUNK_SECONDS into a neighbour.
+
+    The sample video ends with a 2s "Thank you for watching." Left alone it becomes
+    its own chunk: short, generic, and still ranked against real content. Merging it
+    backwards keeps its words searchable while making its timestamp point at the
+    substantial passage it belongs to.
+    """
+    minimum = min_seconds if min_seconds is not None else config.MIN_CHUNK_SECONDS
+    if not chunks or minimum <= 0:
+        return chunks
+
+    merged: list[Chunk] = []
+    for chunk in chunks:
+        too_short = (chunk.end - chunk.start) < minimum
+        # Only merge into a neighbour that is actually adjacent. A short chunk
+        # separated from the previous one by a long silence must be left alone:
+        # swallowing it would stretch that chunk across the gap and produce a
+        # timestamp pointing at silence rather than at speech.
+        adjacent = bool(merged) and (chunk.start - merged[-1].end) <= minimum
+        if too_short and adjacent:
+            previous = merged[-1]
+            previous.end = max(previous.end, chunk.end)
+            previous.text = f"{previous.text} {chunk.text}".strip()
+            continue
+        merged.append(chunk)
+
+    # A short FIRST chunk has no previous chunk to merge into, so it is folded
+    # forwards into the second one instead.
+    if (
+        len(merged) > 1
+        and (merged[0].end - merged[0].start) < minimum
+        and (merged[1].start - merged[0].end) <= minimum
+    ):
+        first, second = merged[0], merged[1]
+        second.start = min(second.start, first.start)
+        second.text = f"{first.text} {second.text}".strip()
+        merged.pop(0)
+
+    # index is positional, so it has to be rebuilt after any removal.
+    for i, chunk in enumerate(merged):
+        chunk.index = i
+    return merged
 
 
 def chunks_to_dicts(chunks: list[Chunk]) -> list[dict]:

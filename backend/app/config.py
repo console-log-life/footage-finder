@@ -73,6 +73,18 @@ WHISPER_CONDITION_ON_PREVIOUS = (
 CHUNK_SECONDS = float(os.getenv("CHUNK_SECONDS", "30"))
 CHUNK_OVERLAP_SECONDS = float(os.getenv("CHUNK_OVERLAP_SECONDS", "5"))
 
+# A window at the very end of a video can capture a single short segment, giving a
+# degenerate chunk like the 2s "Thank you for watching." Such a chunk is almost
+# pure filler, yet it embeds cleanly and so competes for high ranks. Anything
+# shorter than this gets merged into its neighbour instead.
+MIN_CHUNK_SECONDS = float(os.getenv("MIN_CHUNK_SECONDS", "8"))
+
+# Overlapping windows mean two results can describe nearly the same moment
+# (1:11-1:46 and 1:39-2:15). Past this much overlap they are treated as the same
+# moment and only the better-scoring one is shown. Measured against the SHORTER
+# result, so a short chunk sitting inside a long one counts as fully covered.
+DEDUP_OVERLAP_RATIO = float(os.getenv("DEDUP_OVERLAP_RATIO", "0.5"))
+
 # --- Search (used in Phase B) ---
 EMBED_MODEL = os.getenv("EMBED_MODEL", "sentence-transformers/all-MiniLM-L6-v2")
 CHROMA_COLLECTION = os.getenv("CHROMA_COLLECTION", "footage")
