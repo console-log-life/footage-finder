@@ -1,6 +1,6 @@
 # Footage Finder
 
-Built by Apeksha Jain (LinkedIn: <I will fill>)
+Built by Apeksha Jain (LinkedIn: https://www.linkedin.com/in/apeksha-jain-b95169295/)
 
 Search inside a video by **meaning**, not keywords, and click a result to jump the
 player to that moment.
@@ -12,8 +12,6 @@ even though the words "billed" and "more than once" are never spoken.
 Everything runs locally. No paid APIs, no API keys.
 
 ![Footage Finder: a search result list beside the video player](docs/screenshots/desktop-1280x800.png)
-
-Demo video: <link>
 
 ---
 
