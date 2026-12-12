@@ -1,0 +1,10 @@
+# --- Phase A: transcription (installed + verified on Python 3.12) ---
+faster-whisper==1.2.0
+av==16.1.0              # PINNED: fw 1.2.0 declares av>=11 with no upper bound, but
+                        # av>=19 removed av.open(metadata_errors=...) which fw calls.
+                        # av 14.x has no cp312 wheel. 16.1.0 is the version that works.
+requests==2.32.3        # fw 1.2.0 imports requests but forgets to declare it
+python-dotenv==1.0.1
+
+# --- Phase B: embeddings + vector store (added when that phase runs) ---
+# --- Phase C: FastAPI (added when that phase runs) ---

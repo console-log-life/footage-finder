@@ -1,0 +1,34 @@
+# --- Python ---
+.venv/
+__pycache__/
+*.py[cod]
+*.egg-info/
+
+# --- Secrets / local config ---
+.env
+.env.local
+frontend/.env.local
+
+# --- Generated data (never commit these) ---
+backend/data/uploads/*
+backend/data/transcripts/*
+backend/data/chroma/*
+!backend/data/**/.gitkeep
+
+# --- Source video (large, and not ours to redistribute) ---
+sample/*.mp4
+sample/*.mkv
+sample/*.mov
+sample/*.webm
+
+# --- Node / Next.js ---
+node_modules/
+.next/
+out/
+*.tsbuildinfo
+next-env.d.ts
+
+# --- OS / editor noise ---
+Thumbs.db
+desktop.ini
+.DS_Store
