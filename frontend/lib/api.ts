@@ -7,6 +7,22 @@ export type SearchResult = {
   end: number;
   text: string;
   score: number;
+  // Which video this moment is in. The browser plays local files, so `filename`
+  // is how the UI decides whether it can actually play this result.
+  video_id: string;
+  filename: string;
+};
+
+export type VideoInfo = {
+  video_id: string;
+  filename: string;
+  duration_seconds: number;
+  chunk_count: number;
+};
+
+export type VideoListResponse = {
+  count: number;
+  videos: VideoInfo[];
 };
 
 export type SearchResponse = {
@@ -55,14 +71,27 @@ export async function uploadVideo(file: File): Promise<UploadResponse> {
   return (await response.json()) as UploadResponse;
 }
 
-export async function searchVideo(query: string, topK = 5): Promise<SearchResponse> {
+export async function searchVideo(
+  query: string,
+  topK = 5,
+  videoId?: string,
+): Promise<SearchResponse> {
   const response = await fetch(`${API_URL}/search`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ query, top_k: topK }),
+    // video_id is omitted entirely when not set, which the backend reads as
+    // "search the whole library".
+    body: JSON.stringify({ query, top_k: topK, ...(videoId ? { video_id: videoId } : {}) }),
   });
   if (!response.ok) throw new Error(await readError(response));
   return (await response.json()) as SearchResponse;
+}
+
+/** Everything currently indexed, however it got there (API upload or CLI ingest). */
+export async function listVideos(): Promise<VideoListResponse> {
+  const response = await fetch(`${API_URL}/videos`);
+  if (!response.ok) throw new Error(await readError(response));
+  return (await response.json()) as VideoListResponse;
 }
 
 /** 95.4 -> "1:35" */

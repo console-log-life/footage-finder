@@ -5,16 +5,30 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import ResultList from "@/components/ResultList";
 import SearchBar from "@/components/SearchBar";
 import UploadBox from "@/components/UploadBox";
+import VideoList from "@/components/VideoList";
 import VideoPlayer from "@/components/VideoPlayer";
-import { searchVideo, uploadVideo, type SearchResult } from "@/lib/api";
+import {
+  listVideos,
+  searchVideo,
+  uploadVideo,
+  type SearchResult,
+  type VideoInfo,
+} from "@/lib/api";
 
 type Status = "idle" | "indexing" | "ready" | "error";
 
 export default function Home() {
   const videoRef = useRef<HTMLVideoElement>(null);
 
-  const [objectUrl, setObjectUrl] = useState<string | null>(null);
-  const [fileName, setFileName] = useState<string | null>(null);
+  // filename -> object URL, for every file picked in this session.
+  //
+  // The index lives on the server and survives reloads; object URLs do not. So the
+  // library can contain videos this browser cannot play, and the two have to be
+  // tracked separately rather than assumed to match.
+  const [objectUrls, setObjectUrls] = useState<Map<string, string>>(new Map());
+  const [activeFilename, setActiveFilename] = useState<string | null>(null);
+
+  const [videos, setVideos] = useState<VideoInfo[]>([]);
   const [status, setStatus] = useState<Status>("idle");
   const [message, setMessage] = useState<string | null>(null);
 
@@ -23,54 +37,97 @@ export default function Home() {
   const [searching, setSearching] = useState(false);
   const [searchError, setSearchError] = useState<string | null>(null);
   const [searchedFor, setSearchedFor] = useState<string | null>(null);
+  const [playbackNote, setPlaybackNote] = useState<string | null>(null);
 
-  // Object URLs stay alive until revoked, so release the previous one on change
-  // and on unmount to avoid leaking the whole video in memory.
+  // Cleanup needs every URL ever created, but the unmount effect must not re-run
+  // each time the map changes or it would revoke URLs that are still in use.
+  // A ref mirrors the current map so an unmount-only effect can read it. The
+  // mirroring happens in an effect, not during render: writing to a ref while
+  // rendering is a side effect in the render path.
+  const urlsRef = useRef(objectUrls);
+  useEffect(() => {
+    urlsRef.current = objectUrls;
+  }, [objectUrls]);
+
   useEffect(() => {
     return () => {
-      if (objectUrl) URL.revokeObjectURL(objectUrl);
+      for (const url of urlsRef.current.values()) URL.revokeObjectURL(url);
     };
-  }, [objectUrl]);
+  }, []);
 
-  const handleFileSelected = useCallback(async (file: File) => {
-    // Show the video immediately. The browser plays the local file directly, so
-    // playback never waits on the backend.
-    setObjectUrl((previous) => {
-      if (previous) URL.revokeObjectURL(previous);
-      return URL.createObjectURL(file);
-    });
-    setFileName(file.name);
-    setResults([]);
-    setActiveRank(null);
-    setSearchError(null);
-    setSearchedFor(null);
-
-    setStatus("indexing");
-    setMessage("Transcribing and indexing on your machine. This takes a few minutes.");
-
+  const refreshVideos = useCallback(async () => {
     try {
-      const info = await uploadVideo(file);
-      setStatus("ready");
-      setMessage(
-        `Indexed ${info.chunk_count} chunks from ${info.segment_count} segments ` +
-          `(${Math.round(info.duration_seconds)}s of video, transcribed in ` +
-          `${Math.round(info.transcribed_in_seconds)}s). Search below.`,
-      );
-    } catch (error) {
-      setStatus("error");
-      setMessage(
-        error instanceof Error
-          ? `Indexing failed: ${error.message}`
-          : "Indexing failed for an unknown reason.",
-      );
+      const response = await listVideos();
+      setVideos(response.videos);
+    } catch {
+      // The library panel is informational; a failure here must not break search.
     }
   }, []);
+
+  // Load the library once on mount. setVideos is called from the promise callback
+  // rather than synchronously in the effect body, and `cancelled` stops a slow
+  // response from setting state on an unmounted component.
+  useEffect(() => {
+    let cancelled = false;
+    listVideos()
+      .then((response) => {
+        if (!cancelled) setVideos(response.videos);
+      })
+      .catch(() => {
+        // Informational panel only; a failure here must not break search.
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  const handleFileSelected = useCallback(
+    async (file: File) => {
+      // Show it straight away: playback is local and never waits on the backend.
+      setObjectUrls((previous) => {
+        const next = new Map(previous);
+        const stale = next.get(file.name);
+        // Same name picked again: release the old URL, keep everything else.
+        if (stale) URL.revokeObjectURL(stale);
+        next.set(file.name, URL.createObjectURL(file));
+        return next;
+      });
+      setActiveFilename(file.name);
+      setPlaybackNote(null);
+
+      setStatus("indexing");
+      setMessage(
+        `Transcribing and indexing ${file.name} on your machine. This takes a few minutes.`,
+      );
+
+      try {
+        const info = await uploadVideo(file);
+        setStatus("ready");
+        setMessage(
+          `Indexed ${info.chunk_count} chunks from ${info.segment_count} segments ` +
+            `(${Math.round(info.duration_seconds)}s of video, transcribed in ` +
+            `${Math.round(info.transcribed_in_seconds)}s). Added to the library.`,
+        );
+        await refreshVideos();
+      } catch (error) {
+        setStatus("error");
+        setMessage(
+          error instanceof Error
+            ? `Indexing failed: ${error.message}`
+            : "Indexing failed for an unknown reason.",
+        );
+      }
+    },
+    [refreshVideos],
+  );
 
   const handleSearch = useCallback(async (query: string) => {
     setSearching(true);
     setSearchError(null);
     setActiveRank(null);
+    setPlaybackNote(null);
     try {
+      // No video_id: search the whole library.
       const response = await searchVideo(query, 5);
       setResults(response.results);
       setSearchedFor(query);
@@ -82,24 +139,49 @@ export default function Home() {
     }
   }, []);
 
-  /** Jump the player to a result's start time. */
-  const handleSelect = useCallback((result: SearchResult) => {
-    const video = videoRef.current;
-    if (!video) return;
-    setActiveRank(result.rank);
+  /** Load the result's video if it is not already playing, then jump to the moment. */
+  const handleSelect = useCallback(
+    (result: SearchResult) => {
+      const video = videoRef.current;
+      if (!video) return;
 
-    const seek = () => {
-      video.currentTime = result.start;
-      void video.play().catch(() => {
-        // Autoplay can be blocked; the seek still happened, so this is fine.
-      });
-    };
+      const url = objectUrls.get(result.filename);
+      if (!url) {
+        // Indexed but not playable in this session. Say which file is needed.
+        setActiveRank(result.rank);
+        setPlaybackNote(`Choose ${result.filename} to play this result.`);
+        return;
+      }
 
-    // Setting currentTime before metadata has loaded silently does nothing,
-    // so wait for it the first time if necessary.
-    if (video.readyState >= 1) seek();
-    else video.addEventListener("loadedmetadata", seek, { once: true });
-  }, []);
+      setActiveRank(result.rank);
+      setPlaybackNote(null);
+
+      const seek = () => {
+        video.currentTime = result.start;
+        void video.play().catch(() => {
+          // Autoplay can be blocked; the seek still happened, so this is fine.
+        });
+      };
+
+      if (activeFilename !== result.filename) {
+        // Switching files. The <video> element stays mounted and only its src
+        // changes, so seek on the NEXT loadedmetadata. Seeking now would move the
+        // playhead of the outgoing video and then be discarded by the load.
+        setActiveFilename(result.filename);
+        video.addEventListener("loadedmetadata", seek, { once: true });
+        return;
+      }
+
+      // Same file: seek directly, unless metadata has not arrived yet. Setting
+      // currentTime before that silently does nothing.
+      if (video.readyState >= 1) seek();
+      else video.addEventListener("loadedmetadata", seek, { once: true });
+    },
+    [objectUrls, activeFilename],
+  );
+
+  const loadedFilenames = new Set(objectUrls.keys());
+  const activeSrc = activeFilename ? objectUrls.get(activeFilename) ?? null : null;
 
   return (
     <main className="mx-auto max-w-5xl px-5 py-10">
@@ -108,21 +190,22 @@ export default function Home() {
           Footage Finder
         </h1>
         <p className="mt-1 text-sm text-zinc-500">
-          Search inside a video by meaning, then jump straight to the moment.
+          Search across your videos by meaning, then jump straight to the moment.
         </p>
       </header>
 
-      <div className="mb-6">
+      <div className="mb-6 space-y-3">
         <UploadBox
-          fileName={fileName}
+          fileName={activeFilename}
           status={status}
           message={message}
           onFileSelected={handleFileSelected}
         />
+        <VideoList videos={videos} loadedFilenames={loadedFilenames} />
       </div>
 
       <div className="grid gap-6 md:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
-        <VideoPlayer src={objectUrl} videoRef={videoRef} />
+        <VideoPlayer src={activeSrc} videoRef={videoRef} />
 
         <section className="flex min-w-0 flex-col gap-4">
           <SearchBar
@@ -132,6 +215,7 @@ export default function Home() {
           />
 
           {searchError && <p className="text-sm text-red-600">{searchError}</p>}
+          {playbackNote && <p className="text-sm text-amber-700">{playbackNote}</p>}
 
           {searchedFor && !searching && results.length === 0 && !searchError && (
             <p className="text-sm text-zinc-500">
@@ -147,6 +231,7 @@ export default function Home() {
               <ResultList
                 results={results}
                 activeRank={activeRank}
+                loadedFilenames={loadedFilenames}
                 onSelect={handleSelect}
               />
             </>
