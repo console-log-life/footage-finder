@@ -2,16 +2,29 @@
 
 Built by Apeksha Jain (LinkedIn: https://www.linkedin.com/in/apeksha-jain-b95169295/)
 
-Search inside a video by **meaning**, not keywords, and click a result to jump the
-player to that moment.
+Search a library of videos by **meaning**, not keywords, and click a result to jump
+the player straight to that moment.
 
-Ask *"how did you stop users being billed more than once"* and it finds the part
-where the speaker explains storing a payment ID to ignore repeated webhooks —
-even though the words "billed" and "more than once" are never spoken.
+Describe what you half-remember — *"the part where they explain why the refund was
+delayed"* — and it finds that passage even when none of those words were spoken.
+Matching is on meaning, not on text, so you do not have to recall the phrasing.
 
 Everything runs locally. No paid APIs, no API keys.
 
 ![Footage Finder: a search result list beside the video player](docs/screenshots/desktop-1280x800.png)
+
+---
+
+## Why
+
+Finding one moment inside long footage means scrubbing back and forth until you
+hit it. That is slow for anyone, and it is a daily cost for editors and content
+teams working through interviews, lectures, podcasts and recorded calls.
+
+Keyword search does not rescue you, because it only matches words you can still
+remember exactly. You rarely can. You remember that someone explained the refund
+delay, not that they said "processing window". Searching by meaning lets you
+describe the moment loosely and still land on it.
 
 ---
 
@@ -45,7 +58,7 @@ Everything runs locally. No paid APIs, no API keys.
                                              ▼
    ┌───────────────────────────┐      ┌──────────────────────────────┐
    │  Next.js UI  :3000        │◄────►│  FastAPI  :8000              │
-   │  upload / search / player │ JSON │  POST /upload  POST /search  │
+   │  upload / search / player │ JSON │  /upload /search /videos     │
    └───────────────────────────┘      └──────────────────────────────┘
             │
             └─► clicking a result sets video.currentTime = result.start
@@ -131,6 +144,27 @@ embeddings from the cached transcript (fast — use this after changing chunk si
 
 ---
 
+## Test sample
+
+`sample/sample.mp4` is the 3-minute portrait video every number in this README was
+measured on. The file is gitignored, so you will need to supply your own.
+
+It is AI-generated speech read from a script: a student walks through a UPI-style
+payment wallet called "PayLite" and a duplicate-payment bug fixed by making a
+webhook handler idempotent. **Both the voice and the story are synthetic test
+material, not a record of real work.**
+
+It is also what the queries in `backend/eval.json` are written against. Asking
+*"how did you stop users being billed more than once"* returns the passage about
+storing a payment ID to ignore repeated webhooks, without "billed" or "more than
+once" appearing anywhere in the transcript — which is the behaviour the whole
+project exists to demonstrate.
+
+See `datasets/README.md` for recording what any further footage is and where it
+came from.
+
+---
+
 ## Evaluation results
 
 `backend/eval.json` holds 10 queries with expected time ranges. A result counts as
@@ -203,8 +237,14 @@ configuration to beat all of these.
 - **Transcription errors propagate into search.** The `small` model misheard
   "Razorpay" as "RazerPay", "RAG" as "Regie", and "real features" as "reel
   features". Those words are effectively unsearchable.
-- **One video at a time.** A new upload replaces the whole index. There is no
-  multi-video library and no way to search across videos.
+- **The library has no owner, no auth and no quotas.** Anyone who can reach the
+  API can add to it or delete from it. `DELETE /videos/{id}` removes a video's
+  chunks, its uploaded copy and its cached transcript, with no undo and no
+  confirmation step.
+- **A video can be indexed but not playable.** The index lives on the server; the
+  browser plays local files through object URLs, which die on reload. After a
+  refresh, search still works but results point at files the page can no longer
+  open until you pick them again. The UI says which file it needs.
 - **Small scale.** ChromaDB with 7 chunks and a brute-force-ish nearest neighbour
   search. Nothing here is tested at thousands of videos.
 - **Reloading the page loses the video.** The browser plays the file from an object
@@ -233,6 +273,11 @@ configuration to beat all of these.
 ```
 footage-finder/
 ├─ sample/sample.mp4            your video (gitignored)
+├─ datasets/README.md           record of what footage was used and its licence
+├─ docs/
+│  ├─ transcript_for_review.md  every chunk, for checking eval ranges by hand
+│  └─ screenshots/
+├─ tests/browser_test.py        Playwright: click-to-seek and layout
 ├─ backend/
 │  ├─ app/
 │  │  ├─ config.py              all settings, read from .env
@@ -240,16 +285,19 @@ footage-finder/
 │  │  ├─ chunker.py             segments -> ~30s overlapping windows
 │  │  ├─ store.py               embeddings + ChromaDB
 │  │  ├─ search.py              query -> ranked results
-│  │  └─ main.py                FastAPI: /upload, /search, /health
+│  │  └─ main.py                FastAPI: /upload /search /videos /health
 │  ├─ scripts/
 │  │  ├─ ingest.py              CLI: transcribe + chunk + index
 │  │  ├─ search_cli.py          CLI: search
-│  │  └─ eval.py                CLI: top-1 / top-3 accuracy
-│  ├─ eval.json                 10 queries + expected ranges
+│  │  ├─ eval.py                CLI: top-1 / top-3 accuracy
+│  │  └─ make_review_doc.py     CLI: regenerate the review doc
+│  ├─ eval.json                 10 queries + expected ranges (sample video)
+│  ├─ evals/TEMPLATE.json       starting point for your own eval files
 │  └─ data/                     transcripts, chroma, uploads (all gitignored)
 └─ frontend/
    ├─ app/page.tsx              the single screen
-   ├─ components/               UploadBox, SearchBar, ResultList, VideoPlayer
+   ├─ components/               UploadBox, SearchBar, ResultList, VideoList,
+   │                             VideoPlayer
    └─ lib/api.ts                typed backend client
 ```
 
