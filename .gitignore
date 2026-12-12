@@ -32,3 +32,13 @@ next-env.d.ts
 Thumbs.db
 desktop.ini
 .DS_Store
+
+# Video files, anywhere in the repo. Previously only sample/ was covered, which
+# let a stray demo.mp4 elsewhere be committed. Videos are large and often not
+# ours to redistribute, so none belong in git.
+*.mp4
+*.mov
+*.mkv
+*.webm
+*.m4v
+*.avi

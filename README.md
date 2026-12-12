@@ -58,8 +58,18 @@ distance. There is no keyword index anywhere in this project.
 Requires Python 3.12 and Node 20+. Python 3.15 will **not** work — torch and
 ctranslate2 have no wheels for it yet.
 
+**Clone to a short path on Windows.** torch ships license files nested deeply
+enough that a long clone path pushes them past the 260-character `MAX_PATH` limit.
+Installing into a clone at an 87-character path failed partway through with
+`OSError: [Errno 2] No such file or directory: ...cudnn_frontend...`, leaving torch
+installed and `faster-whisper`, `chromadb` and `sentence-transformers` missing.
+`pip check` still reported "No broken requirements found", so the breakage only
+showed up on import. `C:\dev\footage-finder` is safe; a path buried under
+`AppData\Local\Temp\...` is not.
+
 ```powershell
-cd "E:\GT LAB\PROJECTS\footage-finder"
+git clone <your-fork-url> footage-finder
+cd footage-finder
 
 py -3.12 -m venv .venv
 .\.venv\Scripts\python.exe -m pip install -r backend\requirements.txt
@@ -73,7 +83,7 @@ Copy-Item .env.local.example .env.local
 Put your video at `sample\sample.mp4`, then build the index once:
 
 ```powershell
-cd "E:\GT LAB\PROJECTS\footage-finder\backend"
+cd backend
 ..\.venv\Scripts\python.exe scripts\ingest.py ..\sample\sample.mp4
 ```
 
@@ -86,7 +96,8 @@ Two commands, in two terminals.
 **Backend**
 
 ```powershell
-cd "E:\GT LAB\PROJECTS\footage-finder\backend"; ..\.venv\Scripts\python.exe -m uvicorn app.main:app --port 8000
+cd backend
+..\.venv\Scripts\python.exe -m uvicorn app.main:app --port 8000
 ```
 
 Add `--reload` if you are editing backend code, but note it runs a second watcher
@@ -96,7 +107,8 @@ under memory pressure, so it is left off by default.
 **Frontend**
 
 ```powershell
-cd "E:\GT LAB\PROJECTS\footage-finder\frontend"; npm run dev
+cd frontend
+npm run dev
 ```
 
 Open <http://localhost:3000>, choose a video, wait for indexing, then search.
@@ -117,47 +129,78 @@ embeddings from the cached transcript (fast — use this after changing chunk si
 
 ## Evaluation results
 
-Run on the 3-minute sample video (27 segments, 8 chunks), scoring a result as
-correct when its window overlaps the expected range:
+`backend/eval.json` holds 10 queries with expected time ranges. A result counts as
+correct when its window overlaps the expected range. Run it with:
+
+```powershell
+.venv\Scripts\python.exe backend\scripts\eval.py
+```
+
+Measured on the 3-minute sample (27 segments, 7 chunks), `small` transcript:
 
 ```
-Top-1 accuracy: 7/10 = 70%
+Top-1 accuracy: 7/10 = 70%     <- the headline number
 Top-3 accuracy: 10/10 = 100%
   paraphrase  top-1 5/8  top-3 8/8
   keyword     top-1 2/2  top-3 2/2
 ```
 
-8 of the 10 queries are paraphrases that deliberately reuse none of the words
-spoken in the video, which is the number that actually matters — it shows the
-system is matching meaning rather than text.
+8 of the 10 queries are paraphrases reusing none of the words spoken in the video.
+That is the part worth caring about: it shows matching by meaning, not by text.
 
-**Read these numbers sceptically.** See the limitations below; the top-3 figure in
-particular is close to meaningless at this corpus size.
+### What makes these numbers softer than they look
+
+**The score moves when you rebuild the index, with nothing else changed.**
+ChromaDB's HNSW graph construction is not deterministic. Re-indexing the identical
+transcript and re-running the identical eval gives a different top-1 on some
+rebuilds: over 6 rebuilds of one configuration, 6/10 five times and 7/10 once. So a
+one-point difference between two configurations is noise, not evidence. Every
+number here is the value seen on the majority of rebuilds.
+
+**The numbers above come from the `small` model, but the default is `base`.**
+`WHISPER_MODEL` defaults to `base` because this 7.7GB development machine often has
+under 1GB free and `small` has failed to load on it. `base` transcribes worse and
+costs about one top-1 point:
+
+| configuration | top-1 | top-3 |
+|---|---|---|
+| `small`, no vocabulary prompt, no merging | 7/10 | 9-10/10 (unstable) |
+| `base` + vocabulary prompt + merging + de-dup | 6/10 | 10/10 |
+| **`small` + merging + de-dup** (what the table above reports) | **7/10** | **10/10** |
+
+If you have the RAM, set `WHISPER_MODEL=small` in `backend/.env` and re-ingest.
+`small` *with* the vocabulary prompt has never been measured and is the most likely
+configuration to beat all of these.
 
 ---
 
-## Limitations (honest)
+## Limitations and honesty
 
 - **Transcript-only. There is no visual understanding at all.** If something is
   shown on screen but never spoken about, it cannot be found. "Find the part with
   the red car" will fail unless someone says "red car".
-- **The top-3 number is weak evidence.** The video produces only 8 chunks, so
-  returning 3 of them covers 37% of the entire video. Scoring 100% on top-3 here
-  is close to what guessing would achieve. Top-1 at 70% is the meaningful figure.
+- **The top-3 number is weak evidence.** The video produces only 7 chunks, so
+  returning 3 of them covers close to half the video. Scoring 100% on top-3 here is
+  near what guessing would achieve. Top-1 at 70% is the meaningful figure, and it
+  moves by a point between index rebuilds on its own.
 - **`eval.json` is a draft written from the transcript, not from watching the
   video.** It is marked as such in the file. Worse, the queries were written *from
   the same transcript the system indexes*, so they use the vocabulary the index
   already contains. Real users phrase things in ways nobody anticipated, so true
   accuracy will be lower than 70%.
-- **The sample video is AI-generated speech read from a script.** Clear, evenly
-  paced, no crosstalk, no accents, no background noise. Real footage transcribes
-  noticeably worse, and search quality is capped by transcript quality.
+- **The sample video is AI-generated speech read from a script, and its content is
+  fictional.** The "duplicate payment bug" story in it was written as test material.
+  It is an illustrative example, not an account of a real incident, and nothing in
+  it should be read as a record of work actually done. The audio is also unusually
+  easy: clear, evenly paced, no crosstalk, no accents, no background noise. Real
+  footage transcribes noticeably worse, and search quality is capped by transcript
+  quality.
 - **Transcription errors propagate into search.** The `small` model misheard
   "Razorpay" as "RazerPay", "RAG" as "Regie", and "real features" as "reel
   features". Those words are effectively unsearchable.
 - **One video at a time.** A new upload replaces the whole index. There is no
   multi-video library and no way to search across videos.
-- **Small scale.** ChromaDB with 8 chunks and a brute-force-ish nearest neighbour
+- **Small scale.** ChromaDB with 7 chunks and a brute-force-ish nearest neighbour
   search. Nothing here is tested at thousands of videos.
 - **Reloading the page loses the video.** The browser plays the file from an object
   URL held in memory; the backend never serves the video back. The index survives,
@@ -166,14 +209,13 @@ particular is close to meaningless at this corpus size.
   sentence-pair similarity, so a short question against a 450-character chunk
   scores low even when correct. Treat the ranking as meaningful and the absolute
   number as not.
-- **A tiny trailing chunk pollutes results.** The sliding window leaves a 2-second
-  final chunk containing only "Thank you for watching.", and it sometimes ranks
-  second or third because very short text embeds unpredictably. Dropping chunks
-  below a few seconds would fix it, but that would change the measured accuracy
-  above, so it is left in and documented rather than quietly patched.
-- **Upload blocks for minutes.** Transcription is synchronous and CPU-bound; a
-  3-minute video takes about 3 minutes with the `small` model. There is no job
-  queue or progress stream.
+- **Upload blocks for minutes, and it gets worse with length.** Transcription is
+  synchronous and CPU-bound, running `base` on CPU by default. Measured on this
+  machine: 180s of video took 31-54s with `base` and 177-243s with `small`. That is
+  roughly 1-1.5x realtime for `small`, so a 20-minute video means a 20-minute wait
+  with the browser tab blocked. There is no job queue, no progress stream and no
+  cancel. The default is `base` for memory reasons, which is the faster and less
+  accurate of the two.
 - **Memory-tight on an 8GB machine.** Whisper and torch do not comfortably coexist,
   so `sentence_transformers` is imported lazily, thread counts are capped, and
   Whisper is released after transcription. If you see `mkl_malloc` or `OpenBLAS`

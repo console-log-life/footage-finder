@@ -32,6 +32,9 @@ yarn-error.log*
 
 # env files (can opt-in for committing if needed)
 .env*
+# ...but the template must be committed: the README tells you to copy it, and a
+# fresh clone without it leaves NEXT_PUBLIC_API_URL unset.
+!.env.local.example
 
 # vercel
 .vercel
