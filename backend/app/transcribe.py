@@ -78,9 +78,14 @@ def transcribe_video(video_path: str | Path, video_id: str) -> dict:
 
     # vad_filter drops silent stretches before decoding. Without it Whisper tends
     # to invent text during long pauses, which would pollute the search index.
+    # initial_prompt seeds the decoder's context with project vocabulary so that
+    # names like "Razorpay" and "idempotent" are spellings the model expects. The
+    # list lives in config.py; see the comment there for what it can and cannot do.
     segment_iter, info = model.transcribe(
         str(video_path),
         language=config.VIDEO_LANGUAGE,
+        initial_prompt=config.WHISPER_INITIAL_PROMPT,
+        condition_on_previous_text=config.WHISPER_CONDITION_ON_PREVIOUS,
         vad_filter=True,
         beam_size=5,
     )
@@ -104,6 +109,9 @@ def transcribe_video(video_path: str | Path, video_id: str) -> dict:
         "language_probability": round(info.language_probability, 3),
         "duration_seconds": round(info.duration, 2),
         "whisper_model": config.WHISPER_MODEL,
+        # Recorded so you can tell a prompted transcript from an unprompted one
+        # without re-running anything.
+        "initial_prompt": config.WHISPER_INITIAL_PROMPT,
         "transcribed_in_seconds": round(elapsed, 1),
         "segment_count": len(segments),
         "segments": [asdict(s) for s in segments],

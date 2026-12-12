@@ -26,7 +26,11 @@ CHROMA_DIR = DATA_DIR / "chroma"
 SAMPLE_DIR = PROJECT_ROOT / "sample"
 
 # --- Transcription ---
-WHISPER_MODEL = os.getenv("WHISPER_MODEL", "small")
+# Default is "base", not "small". This machine has 7.7GB RAM and routinely sits
+# under 1GB free; loading "small" inside the API process has failed here with
+# mkl_malloc errors. "small" is noticeably more accurate -- set WHISPER_MODEL=small
+# in .env if you have the headroom (check free RAM is above ~2GB first).
+WHISPER_MODEL = os.getenv("WHISPER_MODEL", "base")
 WHISPER_DEVICE = os.getenv("WHISPER_DEVICE", "cpu")
 WHISPER_COMPUTE_TYPE = os.getenv("WHISPER_COMPUTE_TYPE", "int8")
 
@@ -37,6 +41,33 @@ TORCH_THREADS = int(os.getenv("TORCH_THREADS", "4"))
 
 # Blank means "auto-detect", which faster-whisper expresses as None.
 VIDEO_LANGUAGE = os.getenv("VIDEO_LANGUAGE", "en").strip() or None
+
+# Whisper decodes each window conditioned on the text before it. initial_prompt
+# seeds that context for the first window, so unusual proper nouns and jargon
+# become words the model already "expects" and is therefore likelier to emit.
+# It is a bias, not a dictionary: it makes these spellings more probable, it does
+# not guarantee them, and it can mis-fire by inserting a listed word that was
+# never said. Defined here once so nothing hardcodes vocabulary at a call site.
+DEFAULT_WHISPER_PROMPT = (
+    "Apeksha, ABV-IIITM Gwalior, PayLite, Razorpay, webhook, idempotent, "
+    "RAG pipeline, ChromaDB, Footage Finder, Revela AI, Next.js."
+)
+# Set WHISPER_INITIAL_PROMPT="" in .env to disable prompting entirely.
+_prompt_env = os.getenv("WHISPER_INITIAL_PROMPT")
+WHISPER_INITIAL_PROMPT = (
+    DEFAULT_WHISPER_PROMPT if _prompt_env is None else (_prompt_env.strip() or None)
+)
+
+# Whisper normally conditions each window on the text it just produced. With an
+# initial_prompt that carries the prompt forward through the whole video, which
+# measurably collapses segmentation on this sample: 27 segments becomes 9, so
+# segments run up to 53s and clicking a result lands far before the moment.
+# Turning conditioning off keeps segments short (23) at the cost of some of the
+# vocabulary fixes, because later windows no longer see the vocabulary.
+WHISPER_CONDITION_ON_PREVIOUS = (
+    os.getenv("WHISPER_CONDITION_ON_PREVIOUS", "false").strip().lower()
+    in ("1", "true", "yes")
+)
 
 # --- Chunking (used in Phase B) ---
 CHUNK_SECONDS = float(os.getenv("CHUNK_SECONDS", "30"))
