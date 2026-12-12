@@ -1,5 +1,7 @@
 # Footage Finder
 
+Built by Apeksha Jain (LinkedIn: <I will fill>)
+
 Search inside a video by **meaning**, not keywords, and click a result to jump the
 player to that moment.
 
@@ -8,6 +10,10 @@ where the speaker explains storing a payment ID to ignore repeated webhooks —
 even though the words "billed" and "more than once" are never spoken.
 
 Everything runs locally. No paid APIs, no API keys.
+
+![Footage Finder: a search result list beside the video player](docs/screenshots/desktop-1280x800.png)
+
+Demo video: <link>
 
 ---
 
@@ -23,7 +29,7 @@ Everything runs locally. No paid APIs, no API keys.
                         ┌──────────────────────────────────────────┐
                         │  chunker.py                              │
                         │  ~30s sliding windows, 5s overlap        │
-                        │  27 segments  ->  8 chunks               │
+                        │  27 segments  ->  7 chunks               │
                         └────────────────────┬─────────────────────┘
                                              ▼
                         ┌──────────────────────────────────────────┐
@@ -68,7 +74,7 @@ showed up on import. `C:\dev\footage-finder` is safe; a path buried under
 `AppData\Local\Temp\...` is not.
 
 ```powershell
-git clone <your-fork-url> footage-finder
+git clone https://github.com/console-log-life/footage-finder.git
 cd footage-finder
 
 py -3.12 -m venv .venv
@@ -183,11 +189,12 @@ configuration to beat all of these.
   returning 3 of them covers close to half the video. Scoring 100% on top-3 here is
   near what guessing would achieve. Top-1 at 70% is the meaningful figure, and it
   moves by a point between index rebuilds on its own.
-- **`eval.json` is a draft written from the transcript, not from watching the
-  video.** It is marked as such in the file. Worse, the queries were written *from
-  the same transcript the system indexes*, so they use the vocabulary the index
-  already contains. Real users phrase things in ways nobody anticipated, so true
-  accuracy will be lower than 70%.
+- **`eval.json`'s expected ranges were checked against transcript segment
+  timestamps and audio pause boundaries, not against the footage frame by frame.**
+  More importantly, the queries were written *from the same transcript the system
+  indexes*, so they use the vocabulary the index already contains. Real users
+  phrase things in ways nobody anticipated, so true accuracy will be lower
+  than 70%.
 - **The sample video is AI-generated speech read from a script, and its content is
   fictional.** The "duplicate payment bug" story in it was written as test material.
   It is an illustrative example, not an account of a real incident, and nothing in
@@ -240,7 +247,7 @@ footage-finder/
 │  │  ├─ ingest.py              CLI: transcribe + chunk + index
 │  │  ├─ search_cli.py          CLI: search
 │  │  └─ eval.py                CLI: top-1 / top-3 accuracy
-│  ├─ eval.json                 10 queries + expected ranges (DRAFT)
+│  ├─ eval.json                 10 queries + expected ranges
 │  └─ data/                     transcripts, chroma, uploads (all gitignored)
 └─ frontend/
    ├─ app/page.tsx              the single screen

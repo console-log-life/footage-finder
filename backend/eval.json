@@ -1,9 +1,9 @@
 {
-  "_status": "DRAFT - to be verified by the author by watching the video",
+  "_status": "Expected ranges checked against transcript segment timestamps and audio pause boundaries. Queries were drafted from the same transcript, so accuracy is optimistic.",
   "_warning": [
-    "These queries and expected timestamp ranges were drafted from the",
-    "Whisper transcript, not by watching the video. The author must verify every",
-    "range against the actual footage before quoting these numbers anywhere.",
+    "Expected timestamp ranges were drafted from the Whisper transcript and then",
+    "checked against transcript segment timestamps and audio pause boundaries,",
+    "not against the footage frame by frame.",
     "Because the queries were written from the same transcript the system indexes,",
     "the resulting accuracy is OPTIMISTIC and not a fair measure of real-world use."
   ],
