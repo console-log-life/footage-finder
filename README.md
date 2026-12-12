@@ -227,6 +227,52 @@ configuration to beat all of these.
 
 ---
 
+## Real-footage test (NASA interviews)
+
+The numbers above come from a video made for this project. This one does not.
+
+A 15-query test over about 28 minutes of real interview footage — three
+OSIRIS-REx clips, 69 chunks of the 76 in the index.
+
+> **Status of `backend/evals/nasa.json`:** Queries were written without looking at
+> the transcript, from NASA's chapter titles. Expected ranges are NASA's
+> published chapter markers.
+
+```
+Top-1 accuracy: 8/15 = 53%     <- the headline number
+Top-3 accuracy: 11/15 = 73%
+  paraphrase  top-1 6/13  top-3 9/13
+  keyword     top-1 2/2   top-3 2/2
+```
+
+Run it with:
+
+```powershell
+.venv\Scripts\python.exe backend\scripts\eval.py --eval-file evals\nasa.json
+```
+
+**This is the more honest number, and it is lower.** Two things make it harder
+than the sample-video test, and both are closer to real use:
+
+- The queries were written without reading the transcript, so they do not reuse
+  the vocabulary the index contains. "Space rocks that have already fallen to the
+  ground" has to reach a passage that says *meteorites*.
+- Three people discuss the same mission, so a plausible-sounding answer from the
+  wrong interview is a real failure mode. Scoring requires the right video **and**
+  an overlapping time range.
+
+Expected ranges run from one NASA chapter marker to the next, so they are chapter
+boundaries rather than tight answer spans. Each range was checked to contain text
+that genuinely answers its query; none were adjusted.
+
+Of the four queries that miss at top-3, two are found at rank 5 — only 2 of 15
+are missed entirely within five results. The two genuine failures are instructive:
+one asks how to steer a probe around something with "almost no pull", where the
+footage says "the gravity field is incredibly low", and one targets the shortest
+accepted range in the set, 19 seconds against a 30-second chunk window.
+
+---
+
 ## Limitations and honesty
 
 - **Transcript-only. There is no visual understanding at all.** If something is

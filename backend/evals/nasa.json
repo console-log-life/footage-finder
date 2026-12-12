@@ -1,7 +1,7 @@
 {
-  "_status": "No queries yet. To be written by the author while watching the footage, using docs/nasa_transcripts_for_review.md.",
+  "_status": "Queries were written without looking at the transcript, from NASA's chapter titles. Expected ranges are NASA's published chapter markers.",
   "_footage": "Three OSIRIS-REx interview clips from NASA's Goddard Space Flight Center. See datasets/README.md for sources. The video files are not in this repo.",
-  "_scoring": "A result counts as correct if it is from an accepted video and its [start, end] overlaps an accepted range.",
+  "_scoring": "A result counts as correct if it is from an accepted video AND its [start, end] overlaps an accepted range. Any one entry in 'expected' is enough.",
   "_video_ids": {
     "lauretta": "OSIRIS-REx_Interviews_Dante_Lauretta",
     "dworkin": "OSIRIS-REx_Interview_Jason_Dworkin",
@@ -10,10 +10,28 @@
   "_notes": [
     "Short names above exist so queries stay readable. The runner resolves them to",
     "the real video_ids, which are the source filenames without the extension.",
-    "Each query's \"expected\" is a LIST of acceptable {video_id, start, end}. A",
-    "result is correct if it matches any one of them. Several of these interviews",
-    "cover the same ground, so one question can be answered well in more than one",
-    "place, and scoring only the first would punish a correct answer."
+    "Each query's 'expected' is a LIST of acceptable [video_id, start, end]. A",
+    "result is correct if it matches any one of them. These interviews cover",
+    "overlapping ground, so one question can be answered well in more than one",
+    "place, and scoring only the first would punish a correct answer.",
+    "Ranges run from one NASA chapter marker to the next, so they are chapter",
+    "boundaries rather than tight answer spans."
   ],
-  "queries": []
+  "queries": [
+    {"id": 1, "type": "paraphrase", "query": "why not just study space rocks that have already fallen to the ground", "expected": [["lauretta", 109, 171], ["dworkin", 169, 228]]},
+    {"id": 2, "type": "paraphrase", "query": "how will the spacecraft pick a good spot to grab material", "expected": [["lauretta", 384, 452]]},
+    {"id": 3, "type": "paraphrase", "query": "how do you steer a probe around something with almost no pull", "expected": [["lauretta", 260, 310]]},
+    {"id": 4, "type": "paraphrase", "query": "what happens to the material after it lands back home", "expected": [["lauretta", 529, 566], ["dworkin", 303, 339]]},
+    {"id": 5, "type": "paraphrase", "query": "why was this particular space rock picked", "expected": [["lauretta", 171, 241], ["dworkin", 113, 169]]},
+    {"id": 6, "type": "paraphrase", "query": "how does this compare with rocks brought back by astronauts decades ago", "expected": [["dworkin", 365, 384]]},
+    {"id": 7, "type": "paraphrase", "query": "what can carbon-based chemistry tell us about how life began", "expected": [["dworkin", 441, 511]]},
+    {"id": 8, "type": "paraphrase", "query": "why bring material home instead of measuring it on the spot", "expected": [["dworkin", 228, 303]]},
+    {"id": 9, "type": "paraphrase", "query": "the baking analogy about how planets formed", "expected": [["haltigin", 54, 97]]},
+    {"id": 10, "type": "paraphrase", "query": "how does the instrument bounce light off the surface to measure it", "expected": [["haltigin", 178, 223]]},
+    {"id": 11, "type": "paraphrase", "query": "why does the instrument carry two light beams", "expected": [["haltigin", 223, 269]]},
+    {"id": 12, "type": "paraphrase", "query": "why test hardware in an airless chamber before launch", "expected": [["haltigin", 427, 488], ["haltigin", 488, 526]]},
+    {"id": 13, "type": "paraphrase", "query": "how detailed will the 3D map of the surface be", "expected": [["haltigin", 301, 335]]},
+    {"id": 14, "type": "keyword", "query": "why did Canada contribute to the mission", "expected": [["haltigin", 148, 178]]},
+    {"id": 15, "type": "keyword", "query": "OSIRIS-REx asteroid time capsule", "expected": [["lauretta", 51, 109], ["dworkin", 67, 113]]}
+  ]
 }
