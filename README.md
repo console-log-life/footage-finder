@@ -86,8 +86,12 @@ Two commands, in two terminals.
 **Backend**
 
 ```powershell
-cd "E:\GT LAB\PROJECTS\footage-finder\backend"; ..\.venv\Scripts\python.exe -m uvicorn app.main:app --reload --port 8000
+cd "E:\GT LAB\PROJECTS\footage-finder\backend"; ..\.venv\Scripts\python.exe -m uvicorn app.main:app --port 8000
 ```
+
+Add `--reload` if you are editing backend code, but note it runs a second watcher
+process. On an 8GB machine that extra process is enough to get the server killed
+under memory pressure, so it is left off by default.
 
 **Frontend**
 
