@@ -1,10 +1,21 @@
-# --- Phase A: transcription (installed + verified on Python 3.12) ---
+# Verified working together on Python 3.12 (CPU-only, Windows).
+# Install:  py -3.12 -m venv .venv && .venv\Scripts\python -m pip install -r backend/requirements.txt
+
+# --- Phase A: transcription ---
 faster-whisper==1.2.0
-av==16.1.0              # PINNED: fw 1.2.0 declares av>=11 with no upper bound, but
-                        # av>=19 removed av.open(metadata_errors=...) which fw calls.
+av==16.1.0              # PINNED: faster-whisper declares av>=11 with no upper bound, but
+                        # av>=19 removed av.open(metadata_errors=...) which it calls.
                         # av 14.x has no cp312 wheel. 16.1.0 is the version that works.
-requests==2.32.3        # fw 1.2.0 imports requests but forgets to declare it
+requests==2.34.2        # faster-whisper imports requests but never declares it
 python-dotenv==1.0.1
 
-# --- Phase B: embeddings + vector store (added when that phase runs) ---
-# --- Phase C: FastAPI (added when that phase runs) ---
+# --- Phase B: embeddings + vector store ---
+sentence-transformers==3.3.1
+chromadb==0.5.23
+posthog==3.7.4          # PINNED: chromadb declares posthog>=2.4.0 with no upper bound, but
+                        # posthog>=8 changed capture()'s signature, so chromadb's telemetry
+                        # floods stdout with errors. Telemetry is also disabled in store.py.
+
+# Pulled in transitively, listed so the versions are visible:
+#   torch==2.15.0 (CPU build)  numpy==2.5.5  tokenizers==0.20.3
+#   fastapi + uvicorn arrive via chromadb and get used in Phase C.
