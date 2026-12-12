@@ -1,0 +1,10 @@
+# Test-only dependencies. NOT needed to run the app.
+#   .venv\Scripts\python -m pip install -r backend/requirements-dev.txt
+#   .venv\Scripts\python -m playwright install chromium
+
+playwright==1.56.0
+
+# tests/browser_test.py launches channel="chrome" (your installed Google Chrome),
+# not Playwright's bundled Chromium. The bundled build ships without proprietary
+# codecs, so an H.264/AAC mp4 never reaches readyState >= 1 and every seek
+# silently does nothing - the test would pass while testing nothing.
