@@ -1,0 +1,31 @@
+{
+  "_status": "TEMPLATE. Copy this file, fill in `queries`, and check every expected range against the actual footage before quoting any number from it.",
+  "_run": ".venv\\Scripts\\python.exe backend\\scripts\\eval.py --eval-file backend\\evals\\YOUR_FILE.json",
+  "_scoring": "A result counts as correct if its [start, end] overlaps the expected range at all. Overlap rather than exact match, because chunk boundaries are chosen by the chunker, not by whoever writes the expected answer.",
+  "_fields": {
+    "id": "any unique label, shown in the results table",
+    "query": "what a person would actually type, in their own words",
+    "expected_start": "seconds, as a number (90.5, not \"1:30\")",
+    "expected_end": "seconds, as a number",
+    "video_id": "OPTIONAL. Pins this query to one video. Omit it to fall back to the file-level video_id below; omit both to search the whole library.",
+    "type": "OPTIONAL. Free text. 'paraphrase' and 'keyword' get their own subtotals; anything else is only shown in the table."
+  },
+  "_example_item": {
+    "id": 1,
+    "query": "REPLACE ME - describe a moment in your own words, without reusing the words spoken on screen",
+    "video_id": "your_video_id",
+    "expected_start": 0.0,
+    "expected_end": 0.0,
+    "type": "paraphrase"
+  },
+  "_notes": [
+    "`_example_item` is documentation only. The runner reads `queries`, so the",
+    "example is never scored and you do not have to delete it.",
+    "Writing queries from the transcript makes the score optimistic, because they",
+    "reuse vocabulary the index already contains. Phrasing them from memory of the",
+    "video, before re-reading the transcript, gives a more honest measurement.",
+    "Top-1 is the number worth quoting. Top-3 flatters a small library."
+  ],
+  "video_id": null,
+  "queries": []
+}

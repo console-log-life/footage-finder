@@ -1,13 +1,18 @@
-"""Measure search quality against backend/eval.json.
+"""Measure search quality against an eval file.
 
 A result counts as correct when its [start, end] window overlaps the expected
 range at all. Overlap rather than exact match is the right test here, because
 chunk boundaries are decided by the chunker, not by the person writing the
 expected answers.
 
+Each item may carry its own "video_id" to pin it to one video. Otherwise the
+file-level "video_id" applies, and if that is absent too the query runs across the
+whole library. That is what lets one eval file span a library while the original
+single-video eval.json keeps behaving exactly as before.
+
 Usage, from the backend/ folder:
     python scripts/eval.py
-    python scripts/eval.py --eval-file eval.json --top-k 3
+    python scripts/eval.py --eval-file evals/TEMPLATE.json --top-k 3
 """
 
 import argparse
@@ -46,6 +51,9 @@ def main() -> int:
     if status:
         print(f"!! {status}\n")
 
+    # File-level default; an item's own video_id wins over it.
+    default_video_id = spec.get("video_id")
+
     top1_hits = 0
     top3_hits = 0
     rows = []
@@ -53,7 +61,8 @@ def main() -> int:
     for item in queries:
         expected_start = float(item["expected_start"])
         expected_end = float(item["expected_end"])
-        results = search(item["query"], top_k=args.top_k)
+        item_video_id = item.get("video_id", default_video_id)
+        results = search(item["query"], top_k=args.top_k, video_id=item_video_id)
 
         # Rank of the first result that overlaps the expected range, else None.
         correct_rank = next(
@@ -75,6 +84,7 @@ def main() -> int:
                 "id": item["id"],
                 "query": item["query"],
                 "type": item.get("type", "?"),
+                "video": item_video_id or "(all)",
                 "expected": f"{format_timestamp(expected_start)}-{format_timestamp(expected_end)}",
                 "got": f"{format_timestamp(results[0].start)}-{format_timestamp(results[0].end)}"
                 if results
@@ -84,12 +94,15 @@ def main() -> int:
         )
 
     total = len(queries)
-    print(f"{'id':<3} {'type':<11} {'expected':<12} {'top-1 returned':<15} {'rank':<5} query")
+    print(
+        f"{'id':<3} {'type':<11} {'video':<10} {'expected':<12} "
+        f"{'top-1 returned':<15} {'rank':<5} query"
+    )
     print("-" * 100)
     for row in rows:
         rank = str(row["rank"]) if row["rank"] else "MISS"
         print(
-            f"{row['id']:<3} {row['type']:<11} {row['expected']:<12} "
+            f"{row['id']:<3} {row['type']:<11} {row['video']:<10} {row['expected']:<12} "
             f"{row['got']:<15} {rank:<5} {row['query']}"
         )
 
