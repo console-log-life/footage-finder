@@ -6,6 +6,7 @@ This is the only part of the project that touches audio. Everything downstream
 
 from __future__ import annotations
 
+import gc
 import json
 import time
 from dataclasses import asdict, dataclass
@@ -41,8 +42,22 @@ def get_model() -> WhisperModel:
             config.WHISPER_MODEL,
             device=config.WHISPER_DEVICE,
             compute_type=config.WHISPER_COMPUTE_TYPE,
+            cpu_threads=config.WHISPER_CPU_THREADS,
         )
     return _model
+
+
+def release_model() -> None:
+    """Drop the Whisper model so its memory goes back to the OS.
+
+    Only worth doing on a low-memory machine: transcription is finished by the time
+    the embedding model needs to load, and holding both at once can exhaust RAM.
+    """
+    global _model
+    if _model is not None:
+        _model = None
+        gc.collect()
+        print("[transcribe] released whisper model")
 
 
 def transcript_path(video_id: str) -> Path:

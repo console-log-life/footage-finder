@@ -12,16 +12,25 @@ from .chunker import Chunk
 
 import chromadb
 from chromadb.config import Settings
-from sentence_transformers import SentenceTransformer
 
-_embedder: SentenceTransformer | None = None
+# sentence_transformers is NOT imported at module level on purpose: importing it
+# pulls all of torch into the process (hundreds of MB). On an 8GB machine that
+# alone is enough to make the later Whisper load fail with mkl_malloc errors.
+# It is imported inside get_embedder() instead, so a process that only
+# transcribes never pays for it.
+_embedder = None
 
 
-def get_embedder() -> SentenceTransformer:
+def get_embedder():
     """Load the sentence-transformer once per process (~90MB for MiniLM)."""
     global _embedder
     if _embedder is None:
         print(f"[store] loading embedding model '{config.EMBED_MODEL}'...")
+        import torch
+        from sentence_transformers import SentenceTransformer
+
+        # Same reason as WHISPER_CPU_THREADS: keep the memory footprint modest.
+        torch.set_num_threads(config.TORCH_THREADS)
         _embedder = SentenceTransformer(config.EMBED_MODEL)
     return _embedder
 
@@ -83,3 +92,16 @@ def count_chunks(video_id: str | None = None) -> int:
     if video_id is None:
         return collection.count()
     return len(collection.get(where={"video_id": video_id}, include=[])["ids"])
+
+
+def clear_index() -> int:
+    """Remove every chunk from the index.
+
+    This project searches one video at a time, so a new upload replaces whatever
+    was there before rather than adding to it.
+    """
+    collection = get_collection()
+    ids = collection.get(include=[])["ids"]
+    if ids:
+        collection.delete(ids=ids)
+    return len(ids)

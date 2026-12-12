@@ -30,6 +30,11 @@ WHISPER_MODEL = os.getenv("WHISPER_MODEL", "small")
 WHISPER_DEVICE = os.getenv("WHISPER_DEVICE", "cpu")
 WHISPER_COMPUTE_TYPE = os.getenv("WHISPER_COMPUTE_TYPE", "int8")
 
+# This laptop has 8GB RAM. CTranslate2 allocates working buffers per thread, so
+# letting it use all 12 logical CPUs exhausts memory before it can load the model.
+WHISPER_CPU_THREADS = int(os.getenv("WHISPER_CPU_THREADS", "4"))
+TORCH_THREADS = int(os.getenv("TORCH_THREADS", "4"))
+
 # Blank means "auto-detect", which faster-whisper expresses as None.
 VIDEO_LANGUAGE = os.getenv("VIDEO_LANGUAGE", "en").strip() or None
 
