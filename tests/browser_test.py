@@ -1,6 +1,6 @@
 """Real-browser checks for the behaviours the command line cannot reach.
 
-Three of them:
+Four of them:
 
   click-to-seek   `video.currentTime = x` only works once the browser has loaded
                   enough of the file to know its duration. That is a browser
@@ -9,6 +9,11 @@ Three of them:
                   synthetic anchor; "Export moments (CSV)" is a cross-origin link
                   that downloads only because the server sends Content-Disposition.
                   Neither can be exercised by calling the API.
+  call audit      Clicking a cell in the audit grid has to seek a call recording,
+                  which means the player element is REPLACED (<video> becomes
+                  <audio>) rather than re-sourced. A listener attached to the old
+                  element dies with it, so this is the case that proves the
+                  pending-seek effect runs against the element React mounted.
   layout          Whether the portrait video is cropped or overflows sideways.
 
 Run it with both servers already up:
@@ -25,6 +30,7 @@ import csv
 import io
 import json
 import sys
+import urllib.error
 import urllib.request
 from pathlib import Path
 
@@ -60,6 +66,26 @@ DOWNLOADS = ROOT / "backend" / "data" / "clips"  # gitignored
 
 DESKTOP = {"width": 1280, "height": 800}
 MOBILE = {"width": 390, "height": 844}
+
+
+CALL_AUDIO = ROOT / "datasets" / "synthetic_calls" / "audio"
+
+
+def api_audit() -> dict | None:
+    """The audit the UI will render, or None when no calls are indexed."""
+    request = urllib.request.Request(
+        f"{BACKEND}/audit",
+        data=json.dumps({"checklist": "bfsi_call_audit"}).encode(),
+        headers={"Content-Type": "application/json"},
+    )
+    try:
+        with urllib.request.urlopen(request, timeout=120) as response:
+            return json.loads(response.read())
+    except urllib.error.HTTPError as error:
+        # 409 is the documented "no calls indexed" answer, not a failure.
+        if error.code == 409:
+            return None
+        raise
 
 
 def api_videos() -> list[dict]:
@@ -378,6 +404,138 @@ def main() -> int:
                 print(f"  first row: {first[0]} {first[2]}-{first[3]}s score {first[4]}")
             if not ok:
                 failures.append(f"CSV export: header {header}, {len(rows) - 1} data rows")
+
+        # --- call audit tab ---
+        #
+        # The point of this check is the element swap. Everything above drove a
+        # <video>; an audit cell points at a .wav, which mounts <audio> instead.
+        # If the pending seek were attached to the element on screen at click
+        # time, it would be attached to a <video> that is about to be unmounted
+        # and the jump would silently never happen.
+        print("\ncall audit:")
+        audit = api_audit()
+        if audit is None:
+            print("  SKIPPED: no calls are indexed")
+        else:
+            page.locator("[data-testid=segment-audit]").click()
+            page.wait_for_selector("[data-testid=audit-cell]", timeout=60000)
+
+            cells = page.locator("[data-testid=audit-cell]").count()
+            expected_cells = sum(
+                1
+                for item in audit["items"]
+                for video in audit["videos"]
+                if item["moments"].get(video["video_id"])
+            )
+            print(
+                f"  grid: {len(audit['items'])} items x {len(audit['videos'])} calls, "
+                f"{cells} clickable cells (API says {expected_cells})"
+            )
+            if cells != expected_cells:
+                failures.append(
+                    f"audit grid: {cells} cells on screen, {expected_cells} from the API"
+                )
+
+            # Click the single strongest cell whose call is actually on disk, so
+            # the test drives the same thing a reader would try first.
+            best = None
+            for item in audit["items"]:
+                for video in audit["videos"]:
+                    moment = item["moments"].get(video["video_id"])
+                    if not moment:
+                        continue
+                    if not (CALL_AUDIO / video["filename"]).exists():
+                        continue
+                    if best is None or moment["score"] > best[2]["score"]:
+                        best = (item, video, moment)
+
+            if best is None:
+                print(f"  SKIPPED seek: no call audio on disk under {CALL_AUDIO}")
+            else:
+                item, video, moment = best
+                call_file = CALL_AUDIO / video["filename"]
+                print(
+                    f"  strongest cell: {item['label']!r} in {video['filename']} "
+                    f"at {moment['start']:.2f}s, score {moment['score']:.2f}"
+                )
+
+                # Before the file is loaded the cell cannot play anything, and the
+                # UI is supposed to say which file to choose rather than do nothing.
+                row = page.locator("tr").filter(has_text=item["label"])
+                column = audit["videos"].index(video)
+                cell = row.locator("[data-testid=audit-cell]").nth(column)
+                cell.click()
+                page.wait_for_timeout(400)
+                # Matched on the note's own video id, not on its text. The note
+                # names the call by its friendly title, which lib/titles.ts
+                # decides, and a stale note from the seek loop above would make a
+                # text match pass without proving anything.
+                prompted = page.locator(
+                    "[data-testid=playback-note]"
+                    f"[data-video-id='{video['video_id']}']"
+                ).count()
+                print(f"  prompt names this call before it is loaded: {bool(prompted)}")
+                if not prompted:
+                    failures.append(
+                        "audit: clicking a cell for an unloaded call said nothing"
+                    )
+
+                # Load the call through the picker in the library header, the way
+                # a user would, then click the same cell again.
+                with page.expect_file_chooser() as chooser_info:
+                    page.get_by_role("button", name="Add video").click()
+                chooser_info.value.set_files(str(call_file))
+                page.wait_for_selector("audio", timeout=30000)
+                page.wait_for_function(
+                    "() => { const a = document.querySelector('audio');"
+                    " return a && a.readyState >= 1; }",
+                    timeout=30000,
+                )
+
+                cell.click()
+                page.wait_for_timeout(1200)
+                actual = page.evaluate(
+                    "() => { const a = document.querySelector('audio');"
+                    " return a ? a.currentTime : null; }"
+                )
+                has_video_element = page.locator("video").count()
+                delta = abs((actual or 0) - moment["start"])
+                ok = actual is not None and delta <= SEEK_TOLERANCE
+                print(
+                    f"  audio element mounted: True, video element gone: "
+                    f"{has_video_element == 0}"
+                )
+                print(
+                    f"  seek: expected {moment['start']:.2f}s, actual {actual}s, "
+                    f"delta {delta:.3f}s -> {'PASS' if ok else 'FAIL'}"
+                )
+                if not ok:
+                    failures.append(
+                        f"audit cell seek: wanted {moment['start']:.2f}s, got {actual}s"
+                    )
+
+                page.evaluate("() => window.scrollTo(0, 0)")
+                page.wait_for_timeout(300)
+                # full_page here, unlike the two layout shots below: the grid is
+                # six rows deep and the point of the picture is the whole grid,
+                # whereas those two are measuring what fits in a viewport.
+                page.screenshot(path=str(SHOTS / "audit-1280x800.png"), full_page=True)
+
+            # Back to the search view for the layout checks and the README
+            # screenshots. The player is shared between views and is currently
+            # showing the call, so a result has to be clicked to put the video
+            # back on screen - switching tabs alone would leave an <audio>
+            # element, and the layout check measures a <video>.
+            page.locator("[data-testid=segment-search]").click()
+            page.wait_for_timeout(300)
+            if best is not None:
+                page.locator("[data-testid=result]").first.click()
+                page.wait_for_selector("video", timeout=30000)
+                page.wait_for_function(
+                    "() => { const v = document.querySelector('video');"
+                    " return v && v.readyState >= 1; }",
+                    timeout=30000,
+                )
 
         # --- layout at both sizes ---
         # Back to the top first: the clicks above scrolled the page, and a

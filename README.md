@@ -34,8 +34,15 @@ The NASA test is the honest headline; the sample test is easier and its top-3 is
 close to what guessing would score. Details are in [Evaluation results](#evaluation-results)
 and [Real-footage test](#real-footage-test-nasa-interviews).
  
-**Features:** search across a library of videos · click a result to jump there ·
-export a moment as an MP4 clip · export all matching moments as CSV · runs offline.
+**Features:** search across a library of videos *and* audio · click a result to
+jump there · export a moment as an MP4 or M4A clip · export all matching moments
+as CSV · run a checklist over recorded calls · runs offline.
+
+There is a second view, **Call audit**, that points the same engine at recorded
+calls: a checklist asks the same questions of every call and shows the best
+match for each, as evidence for a human reviewer rather than a verdict. The calls
+shipped with it are synthetic. See
+[Call audit demo (synthetic)](#call-audit-demo-synthetic).
  
 ---
  
@@ -191,10 +198,15 @@ keyframe; if the nearest keyframe is more than 0.25s before the requested start,
 that clip alone is re-encoded so the cut lands where it was asked to. The response
 headers `X-Clip-Method` and `X-Clip-Duration` say which happened.
  
-Only videos the server still has the original file for can be clipped — in
+Only recordings the server still has the original file for can be clipped — in
 practice, the ones ingested by path with `scripts/ingest.py`. Anything else gets a
 409 explaining why, rather than a broken download. Clips are written to
 `backend/data/clips/`, which is gitignored.
+
+An audio-only source comes back as an `.m4a` instead, always re-encoded to AAC:
+there is no keyframe question to answer, so the cut can be exact for the price of
+a cheap encode, and a stream copy is not an option anyway when the source is PCM
+`.wav`, which MP4 cannot carry. Measured: a 22s cut from a call took 0.46s.
  
 `GET /moments/export?query=...&format=csv|json` runs the search and returns the hits
 as a list — filename, video_id, start, end, score, text — for pasting into a shot
@@ -205,6 +217,117 @@ sits above the result list.
  
 ---
  
+## Call audit demo (synthetic)
+
+Same engine, a different question. Instead of "find me this moment", a checklist
+asks the same six questions of every call in the library and shows the best match
+for each pair, so a reviewer can click straight to the evidence.
+
+![Call audit](docs/screenshots/audit-1280x800.png)
+
+**Read this before reading the table.** This surfaces **evidence for a human
+reviewer**. It is *not* a pass/fail compliance verdict, and no cell in it should
+be read as one. A high score means "the closest thing in this call to that
+sentence is here". A low score means the search found nothing close, which is
+weaker evidence than it looks: the thing may have been said in words the
+embedding model does not place nearby, or in a stretch Whisper mis-heard.
+
+**The calls are synthetic, and this is a functional demo, not an accuracy
+benchmark.** Five scripts were written for a bank that does not exist, Northwind
+Bank, and read aloud by the text-to-speech voices built into Windows. No real
+call, customer or company appears anywhere. Two things follow from that, and both
+cut against the numbers:
+
+- The same person wrote the scripts *and* the checklist, so the checklist is
+  being tested against material written with it in mind. That is the best case,
+  not a typical one.
+- TTS audio is far cleaner than a real phone line: no codec artefacts, no
+  crosstalk, no background noise, no accents, one speaker at a time. Whisper
+  transcribes it close to perfectly. Real call-centre audio does not transcribe
+  like this.
+
+### Rebuilding it
+
+The scripts are committed under `datasets/synthetic_calls/scripts/`; the audio is
+generated locally and gitignored.
+
+```powershell
+# 1. Generate the audio (offline, Windows SAPI5 voices via pyttsx3)
+.venv\Scripts\python backend\scripts\make_calls.py
+
+# 2. Index them, with windows sized for a 90-second call rather than a 10-minute interview
+cd backend
+..\.venv\Scripts\python scripts\ingest.py "..\datasets\synthetic_calls\audio\call_1_card_dispute.wav" `
+  --kind call --chunk-seconds 15 --overlap 3
+```
+
+`make_calls.py` needs two different installed voices and uses no network at all;
+run it with `--list-voices` to see what your machine has. Agent and customer get
+different voices on purpose: with one voice the turns run together and Whisper
+stops breaking segments on speaker changes, so a result's timestamp lands
+mid-exchange.
+
+`--chunk-seconds 15 --overlap 3` matters as much. The 30s/5s defaults suit an
+interview, where stating one idea takes most of a minute. In a 90-second call a
+whole exchange lands in a few seconds, so a 30s window swallows several unrelated
+topics into one vector. The defaults for video are untouched; the option is
+per-ingest.
+
+### The checklist and the endpoint
+
+`backend/checklists/bfsi_call_audit.json` holds six items. **Each item's query is
+its label, word for word** — no query was reworded to improve what came back, and
+the file says where a reworded query would be visible if one were ever added.
+
+```powershell
+curl.exe -X POST http://127.0.0.1:8000/audit -H "Content-Type: application/json" `
+  -d '{\"checklist\":\"bfsi_call_audit\"}'
+```
+
+With no `video_ids` it runs over every call in the library; pass a list to audit a
+specific set. Each cell comes back with `start`, `end`, `score` and `text`.
+
+### What it actually scored
+
+All six items put their highest score on the right call:
+
+| Checklist item | Best call | Moment | Score |
+|---|---|---|---|
+| agent disclosed the interest rate | Call 2 · Loan EMI reminder | 0:34–0:52 | 0.37 |
+| agent mentioned a late fee or penalty | Call 2 · Loan EMI reminder | 0:58–1:16 | 0.44 |
+| agent warned the customer not to share an OTP | Call 5 · KYC update | 0:48–1:06 | 0.51 |
+| customer asked for a refund | Call 1 · Card dispute | 0:45–1:05 | 0.42 |
+| customer asked to close the account | Call 4 · Account closure | 0:59–1:16 | 0.63 |
+| customer expressed frustration | Call 3 · Insurance claim | 1:23–1:36 | 0.24 |
+
+Five of the six also land on genuinely correct evidence text. The sixth does not:
+**"customer expressed frustration" picks the right call but the wrong moment in
+it.** It scores 0.24 on the polite closing exchange, against 0.22 on the chunk
+that actually contains *"this is exactly what frustrates me"*. Affect is what
+MiniLM handles worst, and those two scores are a rounding error apart. That one
+row is the clearest argument for the whole framing: a reviewer clicking the cell
+finds the wrong moment in seconds, where a green tick would have hidden it.
+
+### Footage and calls in one index
+
+Every chunk is tagged `kind=video` or `kind=call`, and search takes an optional
+`kind`. The search page defaults to **Everything**, so the two compete on equal
+terms.
+
+The tag exists because of a measured collision, not in anticipation of one. With
+the calls indexed, no call chunk appears in the top 5 for *any* of the 25 existing
+eval queries on the NASA side — but a whole-library search for the sample video's
+own question, *"how did you stop users being billed more than once"*, returns a
+card-dispute call at rank 1, above the walkthrough the question was written for.
+The two really are about the same thing, so that is not a ranking bug to fix. With
+`kind=video` the sample takes ranks 1–3 again.
+
+An index built before the tag existed needs `python scripts/backfill_kind.py`
+once. It rewrites metadata only, leaving the vectors and the HNSW graph alone, so
+the eval numbers stay comparable.
+
+---
+
 ## Test footage
  
 Interview footage: NASA's Goddard Space Flight Center (OSIRIS-REx Interview
@@ -293,7 +416,7 @@ configuration to beat all of these.
 The numbers above come from a video made for this project. This one does not.
  
 A 15-query test over about 28 minutes of real interview footage — three
-OSIRIS-REx clips, 69 chunks of the 76 in the index.
+OSIRIS-REx clips, 69 chunks of the 110 in the index.
  
 > **Status of `backend/evals/nasa.json`:** Queries were written without looking at
 > the transcript, from NASA's chapter titles. Expected ranges are NASA's
@@ -338,7 +461,8 @@ accepted range in the set, 19 seconds against a 30-second chunk window.
  
 - **Transcript-only. There is no visual understanding at all.** If something is
   shown on screen but never spoken about, it cannot be found. "Find the part with
-  the red car" will fail unless someone says "red car".
+  the red car" will fail unless someone says "red car". The same limit applies to
+  calls: tone of voice is not heard, only the words the transcript captured.
 - **The sample's top-3 number is weak evidence.** That video produces only 7 chunks, so
   returning 3 of them covers close to half the video. Scoring 100% on top-3 here is
   near what guessing would achieve. Top-1 at 70% is the meaningful figure, and it
@@ -367,8 +491,18 @@ accepted range in the set, 19 seconds against a 30-second chunk window.
   browser plays local files through object URLs, which die on reload. After a
   refresh, search still works but results point at files the page can no longer
   open until you pick them again. The UI says which file it needs.
-- **Small scale.** Tested with 4 videos and 76 chunks in ChromaDB. Nothing here is
-  tested at hundreds of videos or thousands of hours.
+- **Small scale.** Tested with 9 recordings and 110 chunks in ChromaDB. Nothing
+  here is tested at hundreds of videos or thousands of hours.
+- **The call audit is a demo, not a benchmark, and it finds evidence rather than
+  reaching a verdict.** The calls are synthetic text-to-speech read from scripts
+  the same person wrote the checklist for, and TTS audio is far cleaner than a
+  real phone line. One of the six items already picks the right call but the
+  wrong moment in it. See "Call audit demo (synthetic)" above.
+- **Audio-only files are supported, and clips cut from them are re-encoded.** A
+  clip from a video can often be stream-copied; an audio clip is always
+  re-encoded to AAC in an .m4a, because the source may be PCM .wav, which MP4
+  cannot carry. It is cheap - well under a second for a 20s cut - but it is not
+  lossless.
 - **Reloading the page loses the video.** The browser plays the file from an object
   URL held in memory; the backend never serves the video back. The index survives,
   the playable file does not.
@@ -395,23 +529,31 @@ accepted range in the set, 19 seconds against a 30-second chunk window.
 ```
 footage-finder/
 ├─ sample/sample.mp4            your video (gitignored)
-├─ datasets/README.md           record of what footage was used and its licence
+├─ datasets/
+│  ├─ README.md                 record of what footage was used and its licence
+│  └─ synthetic_calls/
+│     ├─ scripts/               five fictional call scripts (committed)
+│     └─ audio/                 their TTS audio (gitignored, regenerate it)
 ├─ docs/
 │  ├─ transcript_for_review.md  every chunk, for checking eval ranges by hand
 │  └─ screenshots/
-├─ tests/browser_test.py        Playwright: click-to-seek and layout
+├─ tests/browser_test.py        Playwright: seek, downloads, audit, layout
 ├─ backend/
 │  ├─ app/
 │  │  ├─ config.py              all settings, read from .env
-│  │  ├─ transcribe.py          video -> timestamped segments (cached JSON)
-│  │  ├─ chunker.py             segments -> ~30s overlapping windows
-│  │  ├─ store.py               embeddings + ChromaDB
+│  │  ├─ transcribe.py          media -> timestamped segments (cached JSON)
+│  │  ├─ chunker.py             segments -> overlapping windows
+│  │  ├─ store.py               embeddings + ChromaDB, and the video/call tag
 │  │  ├─ search.py              query -> ranked results
 │  │  ├─ clipper.py             cut one moment out of the original file (PyAV)
 │  │  └─ main.py                FastAPI: /upload /search /videos /clip
-│  │                             /moments/export /health
+│  │                             /moments/export /audit /health
+│  ├─ checklists/
+│  │  └─ bfsi_call_audit.json   six things to look for in a call
 │  ├─ scripts/
 │  │  ├─ ingest.py              CLI: transcribe + chunk + index
+│  │  ├─ make_calls.py          CLI: scripts -> call audio, offline TTS
+│  │  ├─ backfill_kind.py       CLI: one-time video/call tag migration
 │  │  ├─ search_cli.py          CLI: search
 │  │  ├─ eval.py                CLI: top-1 / top-3 accuracy
 │  │  └─ make_review_doc.py     CLI: regenerate the review doc
@@ -420,13 +562,14 @@ footage-finder/
 │  └─ data/                     transcripts, chroma, uploads, clips (all gitignored)
 └─ frontend/
    ├─ app/
-   │  ├─ page.tsx               the single screen
+   │  ├─ page.tsx               the single screen, with both views
    │  └─ globals.css            the dark theme's colour tokens
    ├─ components/               SearchBar, ResultList, VideoList, VideoPlayer,
-   │                             FilePicker
+   │                             FilePicker, AuditTable, SegmentedControl
    └─ lib/
       ├─ api.ts                 typed backend client
-      └─ titles.ts              filenames -> readable video titles
+      ├─ media.ts               is this file sound only?
+      └─ titles.ts              filenames -> readable titles
 ```
  
 ## Pinned dependencies worth knowing about

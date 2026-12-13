@@ -36,6 +36,21 @@ type PlayableMoment = {
   start: number;
 };
 
+/**
+ * One line in the strip under the library.
+ *
+ * The playback note carries which recording it is about, not just its text. The
+ * text names the recording by its friendly title, and that title is decided in
+ * lib/titles.ts, so anything checking the note - a test, or a later feature -
+ * would otherwise have to duplicate that mapping to know what it refers to.
+ */
+type Notice = {
+  text: string;
+  tone: "quiet" | "error";
+  testId?: string;
+  videoId?: string;
+};
+
 // Shown as chips under the search field. Phrased as questions rather than
 // keywords, because that is the thing this tool does that Ctrl+F does not.
 const EXAMPLE_QUERIES = [
@@ -76,7 +91,9 @@ export default function Home() {
   const [searching, setSearching] = useState(false);
   const [searchError, setSearchError] = useState<string | null>(null);
   const [searchedFor, setSearchedFor] = useState<string | null>(null);
-  const [playbackNote, setPlaybackNote] = useState<string | null>(null);
+  const [playbackNote, setPlaybackNote] = useState<
+    { text: string; videoId: string } | null
+  >(null);
 
   // Where to jump to once the right element is mounted and knows its duration.
   //
@@ -236,9 +253,13 @@ export default function Home() {
       if (!url) {
         // Indexed but not playable in this session: the index lives on the server
         // and survives reloads, object URLs do not. Say which file is needed.
-        setPlaybackNote(
-          `Choose ${displayTitle(moment.video_id, moment.filename)} to play this moment.`,
-        );
+        setPlaybackNote({
+          text: `Choose ${displayTitle(
+            moment.video_id,
+            moment.filename,
+          )} to play this moment.`,
+          videoId: moment.video_id,
+        });
         return;
       }
 
@@ -352,13 +373,26 @@ export default function Home() {
     // activeSrc is a dependency because a new src means a new element to seek.
   }, [pendingSeek, activeSrc]);
 
-  const notices = [searchError, clipError, auditError, playbackNote, message].filter(
-    Boolean,
-  );
+  // Assembled rather than filtered from a flat list of strings, so each line
+  // keeps its colour and its identity instead of being matched back by text.
+  const notices: Notice[] = [];
+  if (searchError) notices.push({ text: searchError, tone: "error" });
+  if (clipError) notices.push({ text: clipError, tone: "error" });
+  if (auditError) notices.push({ text: auditError, tone: "error" });
+  if (playbackNote) {
+    notices.push({
+      text: playbackNote.text,
+      tone: "quiet",
+      testId: "playback-note",
+      videoId: playbackNote.videoId,
+    });
+  }
+  if (message) {
+    notices.push({ text: message, tone: status === "error" ? "error" : "quiet" });
+  }
   // Before the first search there is nothing to put beside the player, so the
   // two-column grid would just leave a large hole on the left.
   const hasResults = results.length > 0;
-  const errorNotices = new Set([searchError, clipError, auditError].filter(Boolean));
 
   // Built once and used by both views, so the two cannot drift apart and there
   // is only ever one media element for videoRef to point at.
@@ -447,14 +481,14 @@ export default function Home() {
             different coloured box per state. */}
         {notices.map((notice) => (
           <p
-            key={notice}
+            key={notice.text}
+            data-testid={notice.testId}
+            data-video-id={notice.videoId}
             className={`px-1 text-xs leading-relaxed ${
-              errorNotices.has(notice) || (status === "error" && notice === message)
-                ? "text-red-400"
-                : "text-mist-400"
+              notice.tone === "error" ? "text-red-400" : "text-mist-400"
             }`}
           >
-            {notice}
+            {notice.text}
           </p>
         ))}
       </section>
