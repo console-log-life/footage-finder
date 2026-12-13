@@ -62,6 +62,27 @@ def _keyframe_before(source: Path, target: float) -> float:
         return 0.0
 
 
+def _aac_layout(in_a) -> str:
+    """A channel layout name the AAC encoder will actually accept.
+
+    A .wav written by the Windows TTS voices carries no channel mask, so FFmpeg
+    reports its layout as the unspecified "1 channels" rather than "mono". That
+    name round-trips through PyAV without complaint and then fails at the first
+    encode with avcodec_open2(aac) / EINVAL, because the encoder cannot open
+    against a layout it does not recognise. Mapping the channel COUNT onto a named
+    layout is what fixes it.
+
+    Anything above two channels keeps the source's own name: those layouts are
+    specific (5.1 is not "six channels") and guessing would silently remix them.
+    """
+    layout = in_a.codec_context.layout
+    if layout.nb_channels == 1:
+        return "mono"
+    if layout.nb_channels == 2:
+        return "stereo"
+    return layout.name
+
+
 def _stream_copy(source: Path, dest: Path, start: float, end: float) -> None:
     with av.open(str(source)) as inp, av.open(str(dest), "w") as out:
         in_v = inp.streams.video[0]
@@ -120,7 +141,7 @@ def _reencode(source: Path, dest: Path, start: float, end: float) -> None:
         resampler = None
         if in_a:
             out_a = out.add_stream("aac", rate=in_a.codec_context.sample_rate)
-            out_a.layout = in_a.codec_context.layout
+            out_a.layout = _aac_layout(in_a)
             resampler = av.AudioResampler(
                 format="fltp", layout=out_a.layout.name, rate=out_a.rate
             )
@@ -173,7 +194,7 @@ def _reencode_audio(source: Path, dest: Path, start: float, end: float) -> None:
     with av.open(str(source)) as inp, av.open(str(dest), "w") as out:
         in_a = inp.streams.audio[0]
         out_a = out.add_stream("aac", rate=in_a.codec_context.sample_rate)
-        out_a.layout = in_a.codec_context.layout
+        out_a.layout = _aac_layout(in_a)
         resampler = av.AudioResampler(
             format="fltp", layout=out_a.layout.name, rate=out_a.rate
         )

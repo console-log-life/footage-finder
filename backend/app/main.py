@@ -1,9 +1,12 @@
 """FastAPI app: build a library of videos, then search across them by meaning.
 
-    POST   /upload       - save a video, transcribe it, add it to the library
-    POST   /search       - natural-language query -> top-k chunks, across all videos
-    GET    /videos       - what is currently indexed
-    DELETE /videos/{id}  - remove one video
+    POST   /upload          - save a recording, transcribe it, add it to the library
+    POST   /search          - natural-language query -> top-k chunks, across the library
+    GET    /videos          - what is currently indexed
+    DELETE /videos/{id}     - remove one recording
+    POST   /clip            - cut one moment out of the original file
+    GET    /moments/export  - a search as CSV or JSON
+    POST   /audit           - best moment per checklist item, per call
 
 The video itself is never streamed from here. The browser plays the file the user
 picked via an object URL, so there is no need for a video endpoint.
@@ -28,7 +31,13 @@ from . import config
 from .chunker import chunk_segments
 from .clipper import cut_clip, media_kind
 from .search import search as run_search
-from .store import count_chunks, delete_video, get_video, index_chunks, list_videos
+from .store import (
+    count_chunks,
+    delete_video,
+    get_video,
+    index_chunks,
+    list_videos,
+)
 from .transcribe import release_model, transcript_path, transcribe_video
 
 # Whisper decodes through PyAV, which handles audio-only files exactly like video
@@ -73,6 +82,8 @@ class SearchRequest(BaseModel):
     top_k: int = Field(default=config.TOP_K, ge=1, le=20)
     # Omitted means "search the whole library".
     video_id: str | None = Field(default=None, max_length=60)
+    # "video" or "call". Omitted means both, which is what the search page sends.
+    kind: str | None = Field(default=None, pattern="^(video|call)$")
 
 
 class ResultOut(BaseModel):
@@ -83,6 +94,7 @@ class ResultOut(BaseModel):
     score: float
     video_id: str
     filename: str
+    kind: str
 
 
 class SearchResponse(BaseModel):
@@ -104,6 +116,9 @@ class VideoOut(BaseModel):
     # flag rather than the path itself: the browser has no use for a server-side
     # filesystem path, and publishing one invites trouble.
     has_source: bool
+    # "video" or "call", so the UI can show calls in the audit tab and footage in
+    # the library without hardcoding anything about either.
+    kind: str
 
 
 class VideoListResponse(BaseModel):
@@ -125,6 +140,55 @@ class ClipRequest(BaseModel):
     # A chunk boundary is where the chunker split the transcript, not where the
     # sentence started, so a little room either side is usually wanted.
     padding_seconds: float = Field(default=2.0, ge=0, le=30)
+
+
+class AuditRequest(BaseModel):
+    # A name, never a path. Resolved against backend/checklists/ below, and the
+    # pattern is what stops "../../etc/passwd" from being a checklist name.
+    checklist: str = Field(default="bfsi_call_audit", pattern=r"^[A-Za-z0-9_-]{1,60}$")
+    # Omitted means "every call in the library", which is the whole point of the
+    # audit view. Pass ids to audit a specific set, including footage if you want.
+    video_ids: list[str] | None = Field(default=None, max_length=25)
+
+
+class AuditMoment(BaseModel):
+    """The single best match for one checklist item inside one recording."""
+
+    video_id: str
+    filename: str
+    start: float
+    end: float
+    score: float
+    text: str
+
+
+class AuditItemOut(BaseModel):
+    id: str
+    label: str
+    # The text actually searched for. Returned so the UI can show it and nobody
+    # has to take on trust that it matches the label.
+    query: str
+    # video_id -> best moment, or None where the search came back empty for that
+    # recording. A dict rather than a list because the UI renders a grid and
+    # needs to look a cell up by column.
+    moments: dict[str, AuditMoment | None]
+
+
+class AuditVideoOut(BaseModel):
+    video_id: str
+    filename: str
+    duration_seconds: float
+    kind: str
+
+
+class AuditResponse(BaseModel):
+    checklist: str
+    title: str
+    # Carried in the response, not just the README, so the UI cannot show the
+    # table without the caveat that goes with it.
+    disclaimer: str
+    videos: list[AuditVideoOut]
+    items: list[AuditItemOut]
 
 
 class UploadResponse(BaseModel):
@@ -212,7 +276,12 @@ def search(request: SearchRequest) -> SearchResponse:
     if count_chunks() == 0:
         raise HTTPException(status_code=409, detail="Nothing indexed yet. Upload a video first.")
 
-    hits = run_search(request.query, top_k=request.top_k, video_id=request.video_id)
+    hits = run_search(
+        request.query,
+        top_k=request.top_k,
+        video_id=request.video_id,
+        kind=request.kind,
+    )
     return SearchResponse(
         query=request.query,
         count=len(hits),
@@ -225,6 +294,7 @@ def search(request: SearchRequest) -> SearchResponse:
                 score=h.score,
                 video_id=h.video_id,
                 filename=h.filename,
+                kind=h.kind,
             )
             for h in hits
         ],
@@ -248,6 +318,7 @@ def videos() -> VideoListResponse:
                 # video ingested months ago may have been moved since, and the UI
                 # uses this to decide whether to offer a clip at all.
                 has_source=bool(v["source_path"]) and Path(v["source_path"]).exists(),
+                kind=v["kind"],
             )
             for v in found
         ],
@@ -352,9 +423,10 @@ def export_moments(
     format: str = Query(default="csv", pattern="^(csv|json)$"),
     top_k: int = Query(default=20, ge=1, le=100),
     video_id: str | None = Query(default=None, max_length=120),
+    kind: str | None = Query(default=None, pattern="^(video|call)$"),
 ) -> Response:
     """Run a search and return the moments as a list an editor can work from."""
-    hits = run_search(query, top_k=top_k, video_id=video_id)
+    hits = run_search(query, top_k=top_k, video_id=video_id, kind=kind)
     rows = [
         {
             "filename": h.filename,
@@ -389,4 +461,111 @@ def export_moments(
         content=buffer.getvalue(),
         media_type="text/csv; charset=utf-8",
         headers={"Content-Disposition": f'attachment; filename="{slug}.csv"'},
+    )
+
+
+def load_checklist(name: str) -> dict:
+    """Read one checklist out of backend/checklists/.
+
+    The filename is built from a name validated by AuditRequest's pattern, so it
+    cannot escape the folder. The resolved path is checked against the folder
+    anyway: a second lock on a door that matters, and the one that keeps working
+    if that pattern is ever loosened.
+    """
+    path = (config.CHECKLISTS_DIR / f"{name}.json").resolve()
+    if config.CHECKLISTS_DIR.resolve() not in path.parents:
+        raise HTTPException(status_code=400, detail="Invalid checklist name.")
+    if not path.exists():
+        available = sorted(p.stem for p in config.CHECKLISTS_DIR.glob("*.json"))
+        raise HTTPException(
+            status_code=404,
+            detail=f"No checklist '{name}'. Available: {available}",
+        )
+
+    data = json.loads(path.read_text(encoding="utf-8"))
+    if not data.get("items"):
+        raise HTTPException(status_code=500, detail=f"Checklist '{name}' has no items.")
+    return data
+
+
+# Sync def: this runs one vector search per item per recording (30 for the six
+# items across five calls) and embeds each query, so it blocks for a second or
+# two. FastAPI runs sync endpoints in a worker thread, keeping the event loop free.
+@app.post("/audit", response_model=AuditResponse)
+def audit(request: AuditRequest) -> AuditResponse:
+    """For each checklist item, the best-matching moment in each call.
+
+    This surfaces evidence for a human reviewer. It is NOT a pass/fail verdict:
+    a high score says "the closest thing in this call to that sentence is here",
+    and a low score says the search found nothing close, which is weaker evidence
+    than it looks - the thing may have been said in words the embedding model
+    does not place nearby, or in a stretch Whisper mis-heard.
+    """
+    checklist = load_checklist(request.checklist)
+
+    library = {v["video_id"]: v for v in list_videos()}
+    if request.video_ids is None:
+        # Default to the calls. Running a call checklist against a NASA interview
+        # is meaningless, and this is the view's whole purpose.
+        chosen = [v for v in library.values() if v["kind"] == "call"]
+        if not chosen:
+            raise HTTPException(
+                status_code=409,
+                detail=(
+                    "No calls are indexed. Add some with: python scripts/ingest.py "
+                    "<file> --kind call --chunk-seconds 15 --overlap 3"
+                ),
+            )
+    else:
+        missing = [vid for vid in request.video_ids if vid not in library]
+        if missing:
+            raise HTTPException(status_code=404, detail=f"Not indexed: {missing}")
+        chosen = [library[vid] for vid in request.video_ids]
+
+    items: list[AuditItemOut] = []
+    for raw in checklist["items"]:
+        # The query defaults to the label, so what is searched for is what is
+        # shown on screen unless the checklist deliberately says otherwise.
+        query = raw.get("query") or raw["label"]
+
+        moments: dict[str, AuditMoment | None] = {}
+        for video in chosen:
+            hits = run_search(query, top_k=1, video_id=video["video_id"])
+            if not hits:
+                moments[video["video_id"]] = None
+                continue
+            hit = hits[0]
+            moments[video["video_id"]] = AuditMoment(
+                video_id=hit.video_id,
+                filename=hit.filename,
+                start=hit.start,
+                end=hit.end,
+                score=hit.score,
+                text=hit.text.strip(),
+            )
+
+        items.append(
+            AuditItemOut(
+                id=raw.get("id") or raw["label"],
+                label=raw["label"],
+                query=query,
+                moments=moments,
+            )
+        )
+
+    print(f"[api] audit '{request.checklist}': {len(items)} items x {len(chosen)} recordings")
+    return AuditResponse(
+        checklist=checklist.get("name", request.checklist),
+        title=checklist.get("title", request.checklist),
+        disclaimer=checklist.get("_what_this_is_not", ""),
+        videos=[
+            AuditVideoOut(
+                video_id=v["video_id"],
+                filename=v["filename"],
+                duration_seconds=v["duration_seconds"],
+                kind=v["kind"],
+            )
+            for v in chosen
+        ],
+        items=items,
     )

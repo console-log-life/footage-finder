@@ -1,0 +1,19 @@
+{
+  "name": "bfsi_call_audit",
+  "title": "Retail banking call audit",
+
+  "_what_this_is": "Six things a reviewer might want to find in a recorded customer call. For each item the search returns the single best-matching moment in each call, so a human can click straight to it and judge for themselves.",
+
+  "_what_this_is_not": "This is not a pass/fail compliance verdict. A high score means 'the closest thing in this call to that sentence is here', not 'this call is compliant'. A low score means the search found nothing close, which is weaker evidence than it looks: the item may have been said in words the embedding model does not place nearby, or said in a stretch Whisper mis-heard. Nothing here should be read as a judgement about a call, and no real call was used.",
+
+  "_queries_are_the_labels": "Each item's query is its label, word for word. No query was reworded to improve what came back. An item may set an explicit 'query' to search for something different from the text shown on screen; none of these six do, and any that did would be visible right here.",
+
+  "items": [
+    { "id": "interest_rate_disclosed", "label": "agent disclosed the interest rate" },
+    { "id": "late_fee_mentioned", "label": "agent mentioned a late fee or penalty" },
+    { "id": "otp_warning_given", "label": "agent warned the customer not to share an OTP" },
+    { "id": "refund_requested", "label": "customer asked for a refund" },
+    { "id": "closure_requested", "label": "customer asked to close the account" },
+    { "id": "frustration_expressed", "label": "customer expressed frustration" }
+  ]
+}

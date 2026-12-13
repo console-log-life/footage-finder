@@ -27,6 +27,10 @@ CHROMA_DIR = DATA_DIR / "chroma"
 # often from footage that is not ours to redistribute.
 CLIPS_DIR = DATA_DIR / "clips"
 SAMPLE_DIR = PROJECT_ROOT / "sample"
+# Audit checklists. Committed content, not generated data, so this is NOT created
+# at import time like the folders above: if it is missing, something is wrong with
+# the checkout and silently making an empty folder would hide that.
+CHECKLISTS_DIR = BACKEND_DIR / "checklists"
 
 # --- Transcription ---
 # Default is "base", not "small". This machine has 7.7GB RAM and routinely sits
