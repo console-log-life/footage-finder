@@ -1,0 +1,17 @@
+# Call 1 - credit card double-charge dispute and refund timeline
+# Fictional. Northwind Bank does not exist; the customer, card and merchant are invented.
+
+AGENT: Thank you for calling Northwind Bank, this is Rohan from the cards team. How can I help you today?
+CUSTOMER: Hi Rohan. I booked train tickets on Saturday and my card has been charged twice for the same booking. Two charges of four thousand two hundred rupees each.
+AGENT: I am sorry about that. Let me pull up the transactions. Can you confirm the last four digits of your Northwind card?
+CUSTOMER: Yes, it ends in six one four two.
+AGENT: Thank you. I can see both charges from the same merchant, nine seconds apart, same amount. That pattern is almost always a duplicate authorisation rather than two real bookings.
+CUSTOMER: So can you reverse one of them? I would like a refund for the second charge, please.
+AGENT: I am raising a dispute for the duplicate charge now. The reference number is D as in delta, seven seven four zero nine.
+CUSTOMER: How long will the refund take to reach my account?
+AGENT: The duplicate amount is credited back provisionally within five working days. The final resolution can take up to forty five days, because we have to hear back from the merchant's bank, but you will not be charged interest on the disputed amount while it is open.
+CUSTOMER: And if the merchant says both bookings were real?
+AGENT: Then we write to you with their evidence before anything is reversed, and you can respond. Nothing is decided without telling you.
+CUSTOMER: All right. That is clearer than I expected. Thank you.
+AGENT: You will get an SMS with the dispute reference in a few minutes. Is there anything else I can help you with?
+CUSTOMER: No, that is all. Thanks for your help.

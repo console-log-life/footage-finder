@@ -8,3 +8,13 @@ playwright==1.56.0
 # not Playwright's bundled Chromium. The bundled build ships without proprietary
 # codecs, so an H.264/AAC mp4 never reaches readyState >= 1 and every seek
 # silently does nothing - the test would pass while testing nothing.
+
+# --- Synthetic call audio (backend/scripts/make_calls.py) ---
+# Drives the SAPI5 voices that ship with Windows, so generating the call audio
+# needs no network and no API key. Dev-only: the app itself never speaks, it only
+# listens. pyttsx3 pulls in comtypes + pywin32 for the COM interface.
+pyttsx3==2.99
+
+# Note for anyone reading this on another machine: pyttsx3 only reaches Windows
+# voices here. On macOS it drives nsss and on Linux espeak, so the voice names in
+# make_calls.py will not match and it falls back to "any two different voices".

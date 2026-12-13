@@ -1,0 +1,15 @@
+# Call 5 - KYC update, with an explicit warning never to share an OTP
+# Fictional. Northwind Bank does not exist; the customer and reference are invented.
+
+AGENT: Good morning, this is Sameer calling from Northwind Bank regarding your periodic KYC update. Am I speaking with the account holder?
+CUSTOMER: Yes, speaking. What is this about?
+AGENT: Your know your customer details are due for a refresh. Your address proof on file is from four years ago, so we need a current one to keep the account fully operational.
+CUSTOMER: Do I have to come to the branch?
+AGENT: Not necessarily. You can complete it in the app under profile, then KYC refresh, or at any branch if you prefer to hand over a physical copy.
+CUSTOMER: All right. Do you need anything from me right now?
+AGENT: No, and this is the important part, so please let me be very clear. I will never ask you for an OTP, a PIN, a password or your full card number on a call. Nobody from Northwind Bank ever will. If anyone calls claiming to be from the bank and asks you to share an OTP, that is a fraud attempt. Do not share it, end the call, and report it on the number printed on the back of your card.
+CUSTOMER: Good, because I did get a call last week asking for exactly that.
+AGENT: Then that was not us, and I am glad you are telling me. Please report it so the number can be blocked. Did you share anything with them?
+CUSTOMER: No, I hung up.
+AGENT: That was the right thing to do. Your reference for the KYC request is K four four one eight, and you have thirty days to complete it.
+CUSTOMER: Noted. Thank you for the warning.

@@ -1,0 +1,16 @@
+# Call 3 - insurance claim status, frustrated customer
+# Fictional. Northwind Bank and its insurance arm do not exist; the claim is invented.
+
+AGENT: Northwind Bank insurance services, this is Aditya speaking. How can I help?
+CUSTOMER: This is the fourth time I am calling about the same claim. Honestly, I am losing patience. Nobody has called me back once.
+AGENT: I understand, and I am sorry you have had to chase this. May I take the claim reference so I can see exactly where it stands?
+CUSTOMER: It is C one nine two zero four. I filed it on the ninth of last month.
+AGENT: Thank you. I can see it was registered on the ninth and the surveyor's report came in on the twenty second. It is currently sitting with the assessment team awaiting one document.
+CUSTOMER: Which document? This is exactly what frustrates me. Every time I call, somebody finds a new missing paper and nobody tells me in advance.
+AGENT: That is a fair complaint, and I will note it on the file. The document pending is the original repair invoice. What was uploaded is the estimate, not the final bill.
+CUSTOMER: Nobody mentioned that in any of the three previous calls.
+AGENT: I can see no outbound call was logged to you, which should not have happened. Here is what I can do. I will mark the request as a formal reminder, and I will send you a message with the exact document name while we are on this call so there is no ambiguity.
+CUSTOMER: And how long after I upload it?
+AGENT: Once the invoice is received, assessment is seven working days. If it slips past that, the escalation desk takes it over automatically.
+CUSTOMER: Fine. Please send that message now, while I am still on the line.
+AGENT: Sending it now. You should see it within the minute.

@@ -1,0 +1,15 @@
+# Call 4 - account closure request with a retention offer
+# Fictional. Northwind Bank does not exist; the customer and account are invented.
+
+AGENT: Thank you for calling Northwind Bank, this is Meera. How may I help you today?
+CUSTOMER: I want to close my savings account. I have moved most of my money elsewhere already.
+AGENT: I can certainly help with that. Before I start the closure, may I ask what prompted the decision?
+CUSTOMER: The monthly balance requirement, mostly. I was charged two hundred rupees twice this year for not keeping ten thousand in the account.
+AGENT: That is a reasonable thing to be annoyed about. I should mention there is an option you may not know about. We can move you to our salary-linked variant, which has no minimum balance requirement at all, and I can waive both of those charges as a one-time adjustment.
+CUSTOMER: So no minimum balance, and the two hundred rupee charges come back?
+AGENT: Correct, on both counts. The debit card stays the same and the account number does not change. Nothing about your standing instructions would break.
+CUSTOMER: That is tempting, but I have already opened something else and I would rather keep things simple. Please go ahead and close the account.
+AGENT: Understood, and I will respect that. Closing it does mean the account number stops working for incoming credits, so if anything is still routed here, please redirect it first.
+CUSTOMER: There is nothing left coming in.
+AGENT: Then I will raise the closure request now. Any remaining balance is transferred to the account you nominate, and the closure completes within seven working days. You will receive written confirmation when it is done.
+CUSTOMER: Good. Thank you for not making it difficult.

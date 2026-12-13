@@ -1,0 +1,15 @@
+# Call 2 - personal loan EMI reminder, with rate and late fee disclosure
+# Fictional. Northwind Bank does not exist; the customer and loan are invented.
+
+AGENT: Good afternoon, this is Priya calling from Northwind Bank about your personal loan account. Is this a good time to talk?
+CUSTOMER: Yes, go ahead.
+AGENT: Thank you. This is a reminder that your monthly instalment of eight thousand six hundred and forty rupees is due on the fifth of next month. Our records show it has not been scheduled yet.
+CUSTOMER: I thought the auto debit was still running.
+AGENT: The mandate on your account lapsed last month, so the instalment will not be collected automatically. You can either re-register the mandate or pay this one manually through the app.
+CUSTOMER: Remind me what rate I am actually paying on this loan.
+AGENT: Of course. The interest rate on your loan is fourteen point five percent per annum, on a reducing balance basis. That has not changed since you took the loan and it is fixed for the full term.
+CUSTOMER: And what happens if the payment is late?
+AGENT: If the instalment is not received by the due date, there is a late payment fee of five hundred rupees plus taxes, and the overdue amount attracts an additional penal interest of two percent per month for the period it stays unpaid. A missed instalment is also reported to the credit bureau, which is usually the part customers mind most.
+CUSTOMER: Understood. I will re-register the mandate today.
+AGENT: That is the simplest option. Once it is registered you will see it reflected in the app within two working days. Thank you for your time.
+CUSTOMER: Thanks, Priya.

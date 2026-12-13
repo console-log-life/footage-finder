@@ -16,6 +16,13 @@ backend/data/chroma/*
 backend/data/clips/*
 !backend/data/**/.gitkeep
 
+# --- Generated call audio (rebuild it with backend/scripts/make_calls.py) ---
+# The scripts under datasets/synthetic_calls/scripts/ ARE committed: they are our
+# own text. The audio is derived from them in a couple of minutes, so there is no
+# reason to carry ~20MB of wav in git.
+datasets/synthetic_calls/audio/*
+!datasets/synthetic_calls/audio/.gitkeep
+
 # --- Source video (large, and not ours to redistribute) ---
 sample/*.mp4
 sample/*.mkv
@@ -43,3 +50,9 @@ desktop.ini
 *.webm
 *.m4v
 *.avi
+
+# Audio, for the same reasons. Call recordings are the one kind of media that
+# must never be committed by accident, synthetic or not.
+*.wav
+*.mp3
+*.m4a
