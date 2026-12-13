@@ -8,9 +8,15 @@ type Props = {
 };
 
 /**
- * Plain HTML5 video. The sample footage is portrait (720x1280), so the element is
- * height-constrained with an automatic width: that keeps the real aspect ratio and
- * letterboxes inside the dark frame instead of stretching to fill it.
+ * Plain HTML5 video, sized to fit the dark frame whatever shape the footage is.
+ *
+ * The library mixes portrait phone video with 16:9 interviews, so the element is
+ * bounded on BOTH axes (max-h/max-w) and given no fixed size. A replaced element
+ * under two maximum constraints keeps its intrinsic ratio, so the element's own box
+ * matches the video and the letterboxing happens in the frame around it. An earlier
+ * version forced `h-full w-auto`, which was right for portrait only: a landscape
+ * video hit `max-w-full`, leaving a portrait-shaped element with black bars inside
+ * it that no amount of object-fit could reclaim.
  */
 export default function VideoPlayer({ src, videoRef }: Props) {
   return (
@@ -22,7 +28,7 @@ export default function VideoPlayer({ src, videoRef }: Props) {
           controls
           playsInline
           preload="metadata"
-          className="h-full w-auto max-w-full rounded-lg object-contain"
+          className="max-h-full max-w-full rounded-lg object-contain"
         />
       ) : (
         <p className="px-6 text-center text-sm text-zinc-500">

@@ -96,13 +96,22 @@ def search(query: str, top_k: int | None = None, video_id: str | None = None) ->
     )
 
     # Chroma returns these ordered by ascending distance, i.e. best match first.
+    #
+    # A deleted video can leave vectors behind in the HNSW segment after its
+    # metadata record is gone, so query() can return an id whose metadata is None.
+    # Those ghosts have no timestamps and nothing to seek to; skip them rather than
+    # fail the whole search, and renumber the ranks around them.
     candidates: list[SearchResult] = []
-    for i, (doc, meta, distance) in enumerate(
-        zip(response["documents"][0], response["metadatas"][0], response["distances"][0])
+    ghosts = 0
+    for doc, meta, distance in zip(
+        response["documents"][0], response["metadatas"][0], response["distances"][0]
     ):
+        if not meta or meta.get("start") is None:
+            ghosts += 1
+            continue
         candidates.append(
             SearchResult(
-                rank=i + 1,
+                rank=len(candidates) + 1,
                 start=float(meta["start"]),
                 end=float(meta["end"]),
                 text=doc,
@@ -111,6 +120,12 @@ def search(query: str, top_k: int | None = None, video_id: str | None = None) ->
                 video_id=str(meta["video_id"]),
                 filename=str(meta.get("filename") or ""),
             )
+        )
+
+    if ghosts:
+        print(
+            f"[search] skipped {ghosts} vector(s) with no metadata "
+            f"(left over from a deleted video)"
         )
 
     return deduplicate(candidates, top_k, config.DEDUP_OVERLAP_RATIO)

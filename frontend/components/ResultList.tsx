@@ -39,8 +39,11 @@ export default function ResultList({
                 : "border-zinc-200 bg-white hover:border-zinc-400"
             }`}
           >
+            {/* data-testid: each card now holds two buttons, so the browser
+                test needs to name the one it means rather than count buttons. */}
             <button
               type="button"
+              data-testid="result"
               onClick={() => onSelect(result)}
               className="w-full p-3 text-left"
             >
@@ -75,6 +78,7 @@ export default function ResultList({
               <div className="border-t border-zinc-100 px-3 py-2">
                 <button
                   type="button"
+                  data-testid="download-clip"
                   onClick={() => onDownloadClip(result)}
                   disabled={clippingRank !== null}
                   className="text-xs font-medium text-zinc-600 underline decoration-zinc-300 underline-offset-2 hover:text-zinc-900 disabled:cursor-not-allowed disabled:text-zinc-300 disabled:no-underline"

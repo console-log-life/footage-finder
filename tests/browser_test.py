@@ -1,9 +1,15 @@
-"""Real-browser check of the one behaviour unit tests cannot cover: does clicking
-a search result actually move the video playhead?
+"""Real-browser checks for the behaviours the command line cannot reach.
 
-Everything else in this project can be verified from the command line. Seeking
-cannot: `video.currentTime = x` only works once the browser has loaded enough of
-the file to know its duration, and that is a browser behaviour, not a code path.
+Three of them:
+
+  click-to-seek   `video.currentTime = x` only works once the browser has loaded
+                  enough of the file to know its duration. That is a browser
+                  behaviour, not a code path, so only a browser can prove it.
+  downloads       "Download clip" builds a blob from a POST response and clicks a
+                  synthetic anchor; "Export moments (CSV)" is a cross-origin link
+                  that downloads only because the server sends Content-Disposition.
+                  Neither can be exercised by calling the API.
+  layout          Whether the portrait video is cropped or overflows sideways.
 
 Run it with both servers already up:
     .venv\\Scripts\\python.exe tests\\browser_test.py
@@ -15,23 +21,47 @@ readyState >= 1 in it and every seek silently does nothing. Real Chrome decodes 
 
 from __future__ import annotations
 
+import csv
+import io
 import json
 import sys
 import urllib.request
 from pathlib import Path
 
+import av
 from playwright.sync_api import sync_playwright
 
 ROOT = Path(__file__).resolve().parent.parent
-VIDEO = ROOT / "sample" / "sample.mp4"
+# The browser needs a real local file to play, and the query has to be one whose
+# results are in THAT file - a search covers the whole library, but only the file
+# picked in this session can be seeked. Pairs are tried in order; the first whose
+# video is actually on disk wins, so the test still runs on a machine that has the
+# sample but not the datasets, or the other way round.
+CANDIDATES: list[tuple[str, Path]] = [
+    (
+        "how did you stop users being billed more than once",
+        ROOT / "sample" / "sample.mp4",
+    ),
+    (
+        "how does the instrument bounce light off the surface to measure it",
+        ROOT / "datasets" / "nasa" / "OSIRIS-REx_Interview_Tim_Haltigin.mp4",
+    ),
+]
 SHOTS = ROOT / "docs" / "screenshots"
 FRONTEND = "http://localhost:3000"
 BACKEND = "http://127.0.0.1:8000"
-QUERY = "how did you stop users being billed more than once"
 SEEK_TOLERANCE = 1.0  # seconds
+CLIP_PADDING = 2.0  # what the UI asks /clip for, per result
+DURATION_TOLERANCE = 0.5  # seconds, clip length vs what was requested
+DOWNLOADS = ROOT / "backend" / "data" / "clips"  # gitignored
 
 DESKTOP = {"width": 1280, "height": 800}
 MOBILE = {"width": 390, "height": 844}
+
+
+def api_videos() -> list[dict]:
+    with urllib.request.urlopen(f"{BACKEND}/videos", timeout=30) as response:
+        return json.loads(response.read())["videos"]
 
 
 def api_search(query: str) -> list[dict]:
@@ -104,17 +134,34 @@ def layout_report(page, label: str) -> bool:
 
 
 def main() -> int:
-    if not VIDEO.exists():
-        print(f"FAIL: no video at {VIDEO}")
+    # The video has to be BOTH on disk (so the browser can play it) and in the
+    # library (so the search returns moments from it). A file that is present but
+    # unindexed would make every result come from some other video.
+    indexed = {v["filename"] for v in api_videos()}
+    print(f"library: {sorted(indexed)}")
+    chosen_pair = next(
+        ((q, v) for q, v in CANDIDATES if v.exists() and v.name in indexed), None
+    )
+    if chosen_pair is None:
+        print("FAIL: no candidate video is both on disk and indexed:")
+        for _, v in CANDIDATES:
+            print(f"  {v.name}: on disk={v.exists()}, indexed={v.name in indexed}")
         return 1
+    query, video = chosen_pair
+    print(f"using {video.name} ({video.stat().st_size / 1e6:.1f} MB)")
     SHOTS.mkdir(parents=True, exist_ok=True)
 
-    expected = api_search(QUERY)
-    print(f"backend returned {len(expected)} results for: {QUERY!r}")
+    expected = api_search(query)
+    print(f"backend returned {len(expected)} results for: {query!r}")
     for r in expected:
-        print(f"  rank {r['rank']}  start={r['start']:.2f}s  end={r['end']:.2f}s")
+        print(f"  rank {r['rank']}  {r['filename']}  "
+              f"start={r['start']:.2f}s  end={r['end']:.2f}s")
     if not expected:
         print("FAIL: backend returned no results; is the index populated?")
+        return 1
+    if not any(r["filename"] == video.name for r in expected):
+        print(f"FAIL: no result for this query comes from {video.name}, "
+              f"so click-to-seek cannot be checked")
         return 1
 
     failures: list[str] = []
@@ -129,8 +176,13 @@ def main() -> int:
         page.goto(FRONTEND, wait_until="networkidle")
         print(f"\nloaded {FRONTEND}, title={page.title()!r}")
 
-        # --- load the video through the real file input ---
-        page.set_input_files("input[type=file]", str(VIDEO))
+        # --- load the video the way a user does ---
+        # Through the visible button and the file chooser it opens, not by writing
+        # to the hidden <input> directly: Playwright will not act on an element
+        # that is display:none, and this is the path a real user takes anyway.
+        with page.expect_file_chooser() as chooser_info:
+            page.get_by_role("button", name="Choose a video").click()
+        chooser_info.value.set_files(str(video))
         page.wait_for_selector("video", timeout=15000)
         page.wait_for_function(
             "() => { const v = document.querySelector('video'); return v && v.readyState >= 1; }",
@@ -140,15 +192,14 @@ def main() -> int:
         print(f"video loaded: readyState={state['readyState']} "
               f"duration={state['duration']:.2f}s "
               f"{state['videoWidth']}x{state['videoHeight']}")
-        if state["videoWidth"] != 720 or state["videoHeight"] != 1280:
-            failures.append(
-                f"expected 720x1280 portrait, got {state['videoWidth']}x{state['videoHeight']}"
-            )
+        if not state["videoWidth"] or not state["duration"]:
+            failures.append("the browser never reported dimensions or duration")
 
-        # Selecting a file kicks off a real POST /upload, and the UI disables search
-        # until that finishes. There is no cache on that path, so the backend
-        # re-transcribes the whole video: this legitimately takes minutes.
-        print("waiting for backend indexing to finish (search box disabled)...")
+        # Selecting a file either skips the upload (same name and byte count already
+        # in the library - it only needed an object URL to play with) or kicks off a
+        # real POST /upload, which re-transcribes the whole video and takes minutes.
+        # Both end with search enabled, so wait for that and then report which ran.
+        print("waiting for the backend to be ready (search box disabled)...")
         page.wait_for_selector("input[type=search]:not([disabled])", timeout=900000)
         status_text = page.locator("p, div").filter(
             has_text="Indexed"
@@ -158,36 +209,55 @@ def main() -> int:
         banner = page.evaluate(
             """() => {
                 const el = [...document.querySelectorAll('p,div')]
-                    .find(e => /Indexed|failed|Transcribing/.test(e.textContent || '')
+                    .find(e => /Indexed|already indexed|failed|Transcribing/.test(e.textContent || '')
                                && e.children.length === 0);
                 return el ? el.textContent.trim() : null;
             }"""
         )
         print(f"backend status shown in UI: {banner or status_text!r}")
+        skipped_upload = bool(banner and "already indexed" in banner)
+        print(f"upload path: {'SKIPPED (already indexed)' if skipped_upload else 'uploaded and transcribed'}")
 
         # Re-read expected timings AFTER indexing: the upload rebuilds the index, so
         # the pre-upload numbers may no longer describe what the UI will be given.
-        expected = api_search(QUERY)
-        print(f"post-upload backend results for {QUERY!r}:")
+        expected = api_search(query)
+        print(f"backend results for {query!r} after indexing:")
         for r in expected:
             print(f"  rank {r['rank']}  start={r['start']:.2f}s  end={r['end']:.2f}s")
         if not expected:
             failures.append("backend returned no results after upload")
 
         # --- search ---
-        page.fill("input[type=search]", QUERY)
+        page.fill("input[type=search]", query)
         page.click("button[type=submit]")
-        page.wait_for_selector("ul li button", timeout=60000)
-        count = page.locator("ul li button").count()
+        page.wait_for_selector("[data-testid=result]", timeout=60000)
+        results = page.locator("[data-testid=result]")
+        count = results.count()
         print(f"UI rendered {count} results")
         if count == 0:
             failures.append("UI rendered no results")
 
         # --- click each result and verify the playhead moved ---
+        # A search covers the whole library, but only the file picked in this
+        # session has an object URL, so only its results can seek. The rest should
+        # say which file to choose - that is the behaviour, not a failure.
         print("\nclick-to-seek:")
+        seeked = 0
         for i in range(min(count, len(expected))):
-            target = expected[i]["start"]
-            page.locator("ul li button").nth(i).click()
+            result = expected[i]
+            if result["filename"] != video.name:
+                print(f"  result {i + 1}: in {result['filename']}, not loaded "
+                      f"-> expect a prompt, not a seek")
+                results.nth(i).click()
+                prompt = page.locator(f"text=Choose {result['filename']} to play")
+                if prompt.count() == 0:
+                    failures.append(
+                        f"result {i + 1} is unplayable but the UI offered no prompt"
+                    )
+                continue
+
+            target = result["start"]
+            results.nth(i).click()
             page.wait_for_function(
                 f"() => {{ const v = document.querySelector('video');"
                 f" return v && Math.abs(v.currentTime - {target}) < 5; }}",
@@ -196,6 +266,7 @@ def main() -> int:
             actual = video_state(page)["currentTime"]
             delta = abs(actual - target)
             ok = delta <= SEEK_TOLERANCE
+            seeked += 1
             print(f"  result {i + 1}: expected {target:7.2f}s  "
                   f"actual currentTime {actual:7.2f}s  delta {delta:.3f}s  "
                   f"{'PASS' if ok else 'FAIL'}")
@@ -204,6 +275,99 @@ def main() -> int:
                     f"result {i + 1}: currentTime {actual:.2f}s is {delta:.2f}s "
                     f"from expected {target:.2f}s"
                 )
+        print(f"  seek checked on {seeked} of {count} results")
+        if seeked == 0:
+            failures.append("no result was playable, so no seek was checked")
+
+        # --- download clip ---
+        # Only videos whose original file the server still has can be cut, so pick
+        # the first such result. Preference goes to the small sample video when it
+        # qualifies: the NASA interviews are 1080p59 and re-encoding 36s of one
+        # takes the better part of a minute.
+        print("\ndownload clip:")
+        clippable = {v["video_id"] for v in api_videos() if v["has_source"]}
+        print(f"  videos the server can clip: {sorted(clippable)}")
+        order = sorted(
+            (i for i, r in enumerate(expected) if r["video_id"] in clippable),
+            key=lambda i: (expected[i]["filename"] != video.name, i),
+        )
+
+        if not order:
+            print("  SKIPPED: no result comes from a video the server can clip")
+            failures.append("no clippable result to test the clip download with")
+        else:
+            target_index = order[0]
+            chosen = expected[target_index]
+            want = (chosen["end"] + CLIP_PADDING) - max(0.0, chosen["start"] - CLIP_PADDING)
+            print(f"  result {target_index + 1} of {chosen['filename']}: "
+                  f"{chosen['start']:.2f}-{chosen['end']:.2f}s "
+                  f"+ {CLIP_PADDING}s padding each side -> expect ~{want:.2f}s")
+
+            card = (
+                page.locator("li")
+                .filter(has=page.locator("[data-testid=result]"))
+                .nth(target_index)
+            )
+            clip_button = card.locator("[data-testid=download-clip]")
+            if clip_button.count() == 0:
+                failures.append("no Download clip control on the chosen result")
+            else:
+                # Cutting is CPU-bound and synchronous on the server; allow for a
+                # re-encode of a 1080p clip.
+                with page.expect_download(timeout=240000) as download_info:
+                    clip_button.click()
+                download = download_info.value
+                saved = DOWNLOADS / f"browsertest_{download.suggested_filename}"
+                download.save_as(str(saved))
+                size_mb = saved.stat().st_size / 1e6
+                with av.open(str(saved)) as container:
+                    got = (container.duration or 0) / av.time_base
+                    has_audio = bool(container.streams.audio)
+                    frames = (
+                        sum(1 for _ in container.decode(video=0))
+                        if container.streams.video
+                        else 0
+                    )
+                drift = abs(got - want)
+                ok = drift <= DURATION_TOLERANCE and frames > 0 and has_audio
+                print(f"  downloaded {download.suggested_filename} ({size_mb:.2f} MB)")
+                print(f"  duration {got:.2f}s vs requested {want:.2f}s -> drift {drift:.3f}s")
+                print(f"  decodes: {frames} video frames, audio present: {has_audio} "
+                      f"-> {'PASS' if ok else 'FAIL'}")
+                if not ok:
+                    failures.append(
+                        f"clip download: {got:.2f}s vs {want:.2f}s requested, "
+                        f"{frames} frames, audio={has_audio}"
+                    )
+                saved.unlink()
+
+        # --- export moments (CSV) ---
+        # The link points at the backend, so Chrome ignores its `download`
+        # attribute (cross-origin). It downloads anyway because the server sends
+        # Content-Disposition: attachment - which is the thing worth checking.
+        print("\nexport moments (CSV):")
+        export_link = page.locator("[data-testid=export-csv]")
+        if export_link.count() == 0:
+            failures.append("no Export moments (CSV) control above the results")
+        else:
+            with page.expect_download(timeout=60000) as csv_info:
+                export_link.click()
+            csv_download = csv_info.value
+            body = csv_download.path().read_bytes().decode("utf-8")
+            rows = list(csv.reader(io.StringIO(body, newline="")))
+            header = rows[0] if rows else []
+            expected_header = [
+                "filename", "video_id", "start_seconds", "end_seconds", "score", "text"
+            ]
+            ok = header == expected_header and len(rows) > 1
+            print(f"  downloaded {csv_download.suggested_filename} ({len(body)} bytes)")
+            print(f"  header: {header}")
+            print(f"  data rows: {len(rows) - 1} -> {'PASS' if ok else 'FAIL'}")
+            if rows[1:]:
+                first = rows[1]
+                print(f"  first row: {first[0]} {first[2]}-{first[3]}s score {first[4]}")
+            if not ok:
+                failures.append(f"CSV export: header {header}, {len(rows) - 1} data rows")
 
         # --- layout at both sizes ---
         print("\nlayout, desktop 1280x800:")

@@ -281,6 +281,7 @@ export default function Home() {
                   <a
                     href={momentsExportUrl(searchedFor, "csv", 20)}
                     download
+                    data-testid="export-csv"
                     className="shrink-0 text-xs font-medium text-zinc-600 underline decoration-zinc-300 underline-offset-2 hover:text-zinc-900"
                   >
                     Export moments (CSV)

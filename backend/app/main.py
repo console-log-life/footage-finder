@@ -237,7 +237,10 @@ def videos() -> VideoListResponse:
                 duration_seconds=v["duration_seconds"],
                 chunk_count=v["chunk_count"],
                 size_bytes=v["size_bytes"],
-                has_source=bool(v["source_path"]),
+                # Checked against the filesystem, not just the recorded path: a
+                # video ingested months ago may have been moved since, and the UI
+                # uses this to decide whether to offer a clip at all.
+                has_source=bool(v["source_path"]) and Path(v["source_path"]).exists(),
             )
             for v in found
         ],
