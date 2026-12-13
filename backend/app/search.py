@@ -5,7 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 from . import config
-from .store import embed_texts, get_collection
+from .store import embed_texts, get_collection, where_clause
 
 
 @dataclass
@@ -19,6 +19,8 @@ class SearchResult:
     # The browser plays local files, not anything this server streams, so the UI
     # needs the original filename to tell which file a result belongs to.
     filename: str = ""
+    # "video" or "call"; see store.KINDS.
+    kind: str = "video"
 
 
 def overlap_ratio(a: SearchResult, b: SearchResult) -> float:
@@ -63,13 +65,21 @@ def deduplicate(candidates: list[SearchResult], top_k: int, ratio: float) -> lis
     return kept
 
 
-def search(query: str, top_k: int | None = None, video_id: str | None = None) -> list[SearchResult]:
+def search(
+    query: str,
+    top_k: int | None = None,
+    video_id: str | None = None,
+    kind: str | None = None,
+) -> list[SearchResult]:
     """Find the chunks whose meaning is closest to the query.
 
     With video_id=None this searches the whole library and results can interleave
     videos; pass a video_id to restrict it to one. Note that de-duplication below
     compares time ranges only, so two videos CAN legitimately return overlapping
     timestamps - that is why the overlap check also requires the same video_id.
+
+    kind narrows to one half of the library ("video" or "call"). Left as None the
+    whole library is searched, which is what the search page does by default.
     """
     top_k = top_k if top_k is not None else config.TOP_K
     query = query.strip()
@@ -92,7 +102,7 @@ def search(query: str, top_k: int | None = None, video_id: str | None = None) ->
     response = collection.query(
         query_embeddings=embed_texts([query]),
         n_results=fetch,
-        where={"video_id": video_id} if video_id else None,
+        where=where_clause(video_id, kind),
     )
 
     # Chroma returns these ordered by ascending distance, i.e. best match first.
@@ -119,6 +129,7 @@ def search(query: str, top_k: int | None = None, video_id: str | None = None) ->
                 score=round(1.0 - float(distance), 4),
                 video_id=str(meta["video_id"]),
                 filename=str(meta.get("filename") or ""),
+                kind=str(meta.get("kind") or "video"),
             )
         )
 

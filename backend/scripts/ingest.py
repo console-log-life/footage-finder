@@ -12,7 +12,7 @@ Usage, from the backend/ folder:
 
     # Short windows, for short recordings such as the synthetic calls:
     python scripts/ingest.py ../datasets/synthetic_calls/audio/call_1.wav \
-        --chunk-seconds 15 --overlap 3
+        --kind call --chunk-seconds 15 --overlap 3
 """
 
 import argparse
@@ -60,6 +60,15 @@ def main() -> int:
         type=float,
         default=None,
         help=f"overlap between windows in seconds (default: {config.CHUNK_OVERLAP_SECONDS:g})",
+    )
+    # One index holds footage and recorded calls together. They are genuinely
+    # different material and some queries belong to one kind only, so each chunk
+    # records which it came from and a search can be narrowed to either.
+    parser.add_argument(
+        "--kind",
+        choices=("video", "call"),
+        default="video",
+        help="what this recording is, for filtering searches (default: video)",
     )
     args = parser.parse_args()
 
@@ -117,6 +126,7 @@ def main() -> int:
         # resolved path is what lets clip export reach the original later.
         source_path=str(video_path.resolve()),
         size_bytes=video_path.stat().st_size if video_path.exists() else None,
+        kind=args.kind,
     )
 
     print(

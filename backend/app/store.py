@@ -58,6 +58,16 @@ def get_collection():
     )
 
 
+# What a recording IS, for filtering. "video" is footage; "call" is a recorded
+# phone call. One index holds both, and some queries genuinely belong to one kind
+# only: "how did you stop users being billed more than once" asked of the whole
+# library returns a card-dispute call above the walkthrough it was written for,
+# because the two really are about the same thing. The tag is what lets a search
+# say which half of the library it meant.
+KINDS = ("video", "call")
+DEFAULT_KIND = "video"
+
+
 def index_chunks(
     video_id: str,
     chunks: list[Chunk],
@@ -65,6 +75,7 @@ def index_chunks(
     duration_seconds: float | None = None,
     source_path: str | None = None,
     size_bytes: int | None = None,
+    kind: str = DEFAULT_KIND,
 ) -> int:
     """Store chunks for one video alongside any other videos already indexed.
 
@@ -78,6 +89,8 @@ def index_chunks(
     """
     if not chunks:
         return 0
+    if kind not in KINDS:
+        raise ValueError(f"kind must be one of {KINDS}, got {kind!r}")
 
     collection = get_collection()
 
@@ -110,6 +123,8 @@ def index_chunks(
                 # Lets the UI recognise a file the user re-picks without
                 # re-uploading hundreds of MB to re-transcribe what we already have.
                 "size_bytes": int(size_bytes or 0),
+                # "video" or "call". See KINDS above.
+                "kind": kind,
             }
             for c in chunks
         ],
@@ -140,6 +155,9 @@ def list_videos() -> list[dict]:
                 "duration_seconds": float(meta.get("duration_seconds") or 0.0),
                 "source_path": str(meta.get("source_path") or ""),
                 "size_bytes": int(meta.get("size_bytes") or 0),
+                # Chunks indexed before the tag existed have no kind; they are
+                # all footage, which is what DEFAULT_KIND says.
+                "kind": str(meta.get("kind") or DEFAULT_KIND),
                 "chunk_count": 0,
             },
         )
@@ -156,6 +174,54 @@ def list_videos() -> list[dict]:
             entry["size_bytes"] = int(meta["size_bytes"])
 
     return sorted(videos.values(), key=lambda v: v["video_id"])
+
+
+def where_clause(video_id: str | None = None, kind: str | None = None) -> dict | None:
+    """Build Chroma's metadata filter for a video, a kind, both or neither.
+
+    Chroma takes a single {key: value} map for one condition but demands an
+    explicit $and once there are two, so this cannot just be a dict literal at
+    the call site.
+    """
+    conditions: list[dict] = []
+    if video_id:
+        conditions.append({"video_id": video_id})
+    if kind:
+        conditions.append({"kind": kind})
+    if not conditions:
+        return None
+    if len(conditions) == 1:
+        return conditions[0]
+    return {"$and": conditions}
+
+
+def backfill_kind(kind: str = DEFAULT_KIND) -> int:
+    """Give every chunk that predates the kind tag one, without re-embedding.
+
+    collection.update() with metadatas only rewrites metadata: the vectors and
+    the HNSW graph are left exactly as they were. That matters more than the few
+    seconds it saves. Deleting and re-adding the chunks would change their
+    insertion order, which measurably shifts the top-1 result on this index by
+    about a rank, and the documented eval numbers would no longer be comparable
+    to the ones they are being compared against.
+
+    Idempotent: chunks that already carry a kind are skipped.
+    """
+    collection = get_collection()
+    records = collection.get(include=["metadatas"])
+
+    ids: list[str] = []
+    metadatas: list[dict] = []
+    for chunk_id, meta in zip(records["ids"], records["metadatas"] or []):
+        if meta.get("kind"):
+            continue
+        ids.append(chunk_id)
+        metadatas.append({**meta, "kind": kind})
+
+    if ids:
+        collection.update(ids=ids, metadatas=metadatas)
+        print(f"[store] tagged {len(ids)} untagged chunk(s) as kind='{kind}'")
+    return len(ids)
 
 
 def get_video(video_id: str) -> dict | None:
