@@ -26,12 +26,19 @@ from pydantic import BaseModel, Field
 
 from . import config
 from .chunker import chunk_segments
-from .clipper import cut_clip
+from .clipper import cut_clip, media_kind
 from .search import search as run_search
 from .store import count_chunks, delete_video, get_video, index_chunks, list_videos
 from .transcribe import release_model, transcript_path, transcribe_video
 
-ALLOWED_SUFFIXES = {".mp4", ".mov", ".mkv", ".webm", ".m4v"}
+# Whisper decodes through PyAV, which handles audio-only files exactly like video
+# ones, so supporting calls and podcasts costs nothing downstream: the transcript,
+# the chunks and the embeddings are identical in shape either way. The split
+# matters in two places only -- the browser needs <audio> rather than <video>, and
+# a clip cut from an audio-only file has to come out in an audio container.
+VIDEO_SUFFIXES = {".mp4", ".mov", ".mkv", ".webm", ".m4v"}
+AUDIO_SUFFIXES = {".wav", ".mp3", ".m4a"}
+ALLOWED_SUFFIXES = VIDEO_SUFFIXES | AUDIO_SUFFIXES
 
 
 @asynccontextmanager
@@ -282,7 +289,7 @@ def remove_video(video_id: str) -> DeleteResponse:
 # FastAPI runs sync endpoints in a worker thread, keeping the event loop free.
 @app.post("/clip")
 def clip(request: ClipRequest) -> FileResponse:
-    """Cut one moment out of the original file and return it as an MP4."""
+    """Cut one moment out of the original file and return it as MP4 or M4A."""
     if request.end <= request.start:
         raise HTTPException(status_code=422, detail="end must be after start.")
 
@@ -308,8 +315,14 @@ def clip(request: ClipRequest) -> FileResponse:
             detail=f"The original file for '{request.video_id}' has moved or been deleted.",
         )
 
+    # An audio-only source cannot go into an .mp4 that a browser will treat as
+    # playable sound, so the container follows the source rather than the endpoint
+    # being video-shaped. Decided from the file's streams, not its extension.
+    kind = media_kind(source)
+    suffix, media_type = (".m4a", "audio/mp4") if kind == "audio" else (".mp4", "video/mp4")
+
     stem = f"{request.video_id}_{int(request.start)}-{int(request.end)}"
-    destination = config.CLIPS_DIR / f"{stem}.mp4"
+    destination = config.CLIPS_DIR / f"{stem}{suffix}"
     try:
         info = cut_clip(
             source, destination, request.start, request.end, request.padding_seconds
@@ -323,8 +336,8 @@ def clip(request: ClipRequest) -> FileResponse:
     )
     return FileResponse(
         path=destination,
-        media_type="video/mp4",
-        filename=f"{stem}.mp4",
+        media_type=media_type,
+        filename=f"{stem}{suffix}",
         headers={
             # Surfaced so a caller can tell an exact cut from a keyframe-aligned one.
             "X-Clip-Method": info["method"],

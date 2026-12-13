@@ -16,6 +16,7 @@ import {
   type SearchResult,
   type VideoInfo,
 } from "@/lib/api";
+import { isAudioFilename } from "@/lib/media";
 import { displayTitle } from "@/lib/titles";
 
 type Status = "idle" | "indexing" | "ready" | "error";
@@ -29,7 +30,10 @@ const EXAMPLE_QUERIES = [
 ];
 
 export default function Home() {
-  const videoRef = useRef<HTMLVideoElement>(null);
+  // HTMLMediaElement rather than HTMLVideoElement: a call recording is played by
+  // an <audio> element and an interview by a <video> one, and this ref points at
+  // whichever is currently mounted.
+  const videoRef = useRef<HTMLMediaElement>(null);
 
   // filename -> object URL, for every file picked in this session.
   //
@@ -49,6 +53,16 @@ export default function Home() {
   const [searchError, setSearchError] = useState<string | null>(null);
   const [searchedFor, setSearchedFor] = useState<string | null>(null);
   const [playbackNote, setPlaybackNote] = useState<string | null>(null);
+
+  // Where to jump to once the right element is mounted and knows its duration.
+  //
+  // The seek cannot be attached to whatever element is on screen when a result is
+  // clicked: choosing a result from a different file swaps the src, and choosing
+  // one from a call when a video is loaded REPLACES the element (<video> becomes
+  // <audio>), so any listener on the old one dies with it. Recording the seek as
+  // pending state lets an effect run it against the element that actually ends up
+  // mounted, after React has reassigned the ref.
+  const [pendingSeek, setPendingSeek] = useState<number | null>(null);
 
   // Cutting a clip re-encodes video and takes tens of seconds, so the rank being
   // cut is tracked to disable the controls and show progress on that card.
@@ -176,22 +190,13 @@ export default function Home() {
     }
   }, []);
 
-  /** Load the result's video if it is not already playing, then jump to the moment. */
+  /** Load the result's file if it is not already playing, then jump to the moment. */
   const handleSelect = useCallback(
     (result: SearchResult) => {
-      const video = videoRef.current;
-      if (!video) {
-        // Nothing is loaded at all, so there is no element to seek.
-        setActiveRank(result.rank);
-        setPlaybackNote(
-          `Choose ${displayTitle(result.video_id, result.filename)} to play this result.`,
-        );
-        return;
-      }
-
       const url = objectUrls.get(result.filename);
       if (!url) {
-        // Indexed but not playable in this session. Say which file is needed.
+        // Indexed but not playable in this session: the index lives on the server
+        // and survives reloads, object URLs do not. Say which file is needed.
         setActiveRank(result.rank);
         setPlaybackNote(
           `Choose ${displayTitle(result.video_id, result.filename)} to play this result.`,
@@ -201,27 +206,8 @@ export default function Home() {
 
       setActiveRank(result.rank);
       setPlaybackNote(null);
-
-      const seek = () => {
-        video.currentTime = result.start;
-        void video.play().catch(() => {
-          // Autoplay can be blocked; the seek still happened, so this is fine.
-        });
-      };
-
-      if (activeFilename !== result.filename) {
-        // Switching files. The <video> element stays mounted and only its src
-        // changes, so seek on the NEXT loadedmetadata. Seeking now would move the
-        // playhead of the outgoing video and then be discarded by the load.
-        setActiveFilename(result.filename);
-        video.addEventListener("loadedmetadata", seek, { once: true });
-        return;
-      }
-
-      // Same file: seek directly, unless metadata has not arrived yet. Setting
-      // currentTime before that silently does nothing.
-      if (video.readyState >= 1) seek();
-      else video.addEventListener("loadedmetadata", seek, { once: true });
+      if (activeFilename !== result.filename) setActiveFilename(result.filename);
+      setPendingSeek(result.start);
     },
     [objectUrls, activeFilename],
   );
@@ -252,6 +238,34 @@ export default function Home() {
   const activeTitle = activeFilename
     ? displayTitle(activeVideo?.video_id ?? activeFilename, activeFilename)
     : null;
+
+  // Carry out whatever seek is pending, against the element now on screen.
+  //
+  // Setting currentTime before the browser has read the file's metadata silently
+  // does nothing, which is why readyState is checked and loadedmetadata waited
+  // for. Re-running whenever activeSrc changes is what makes a cross-file jump
+  // work: by then the new element exists and is loading the new source.
+  useEffect(() => {
+    if (pendingSeek === null) return;
+    const media = videoRef.current;
+    if (!media) return;
+
+    const seek = () => {
+      media.currentTime = pendingSeek;
+      setPendingSeek(null);
+      void media.play().catch(() => {
+        // Autoplay can be blocked; the seek still happened, so this is fine.
+      });
+    };
+
+    if (media.readyState >= 1) {
+      seek();
+      return;
+    }
+    media.addEventListener("loadedmetadata", seek, { once: true });
+    return () => media.removeEventListener("loadedmetadata", seek);
+    // activeSrc is a dependency because a new src means a new element to seek.
+  }, [pendingSeek, activeSrc]);
 
   const notices = [searchError, clipError, playbackNote, message].filter(Boolean);
   // Before the first search there is nothing to put beside the player, so the
@@ -361,6 +375,7 @@ export default function Home() {
             src={activeSrc}
             title={activeTitle}
             videoRef={videoRef}
+            isAudio={isAudioFilename(activeFilename)}
             picker={
               <FilePicker
                 label="Choose a video"

@@ -1,4 +1,4 @@
-"""Cut a moment out of the original video file.
+"""Cut a moment out of the original media file (video, or audio-only).
 
 There is no ffmpeg binary on this machine, so this uses PyAV, which bundles the
 same FFmpeg libraries in its wheel.
@@ -35,6 +35,18 @@ def _probe(source: Path) -> tuple[float, bool]:
         duration = (container.duration or 0) / av.time_base
         has_audio = bool(container.streams.audio)
         return duration, has_audio
+
+
+def media_kind(source: Path) -> str:
+    """"video" if the file carries pictures, "audio" if it is sound only.
+
+    The caller needs this BEFORE cutting, because it decides the container and
+    the media type of the result, and those are part of the filename it hands to
+    the browser. Decided by what the file actually contains rather than by its
+    extension: an .mp4 holding only an AAC track is audio, whatever it is called.
+    """
+    with av.open(str(source)) as container:
+        return "video" if container.streams.video else "audio"
 
 
 def _keyframe_before(source: Path, target: float) -> float:
@@ -146,6 +158,45 @@ def _reencode(source: Path, dest: Path, start: float, end: float) -> None:
                 out.mux(packet)
 
 
+def _reencode_audio(source: Path, dest: Path, start: float, end: float) -> None:
+    """Cut an audio-only file by re-encoding to AAC.
+
+    No keyframe question arises here, so there is no copy-or-re-encode decision to
+    make: every audio frame decodes on its own, which is why the cut can be exact
+    for the price of a cheap encode (a 60s call is well under a second).
+
+    A stream copy is not used even though it would be lossless, because the source
+    for the call demo is PCM .wav and MP4 cannot carry PCM. Re-encoding to AAC is
+    the one path that works for .wav, .mp3 and .m4a alike and produces a file every
+    browser will play.
+    """
+    with av.open(str(source)) as inp, av.open(str(dest), "w") as out:
+        in_a = inp.streams.audio[0]
+        out_a = out.add_stream("aac", rate=in_a.codec_context.sample_rate)
+        out_a.layout = in_a.codec_context.layout
+        resampler = av.AudioResampler(
+            format="fltp", layout=out_a.layout.name, rate=out_a.rate
+        )
+
+        inp.seek(int(start / in_a.time_base), stream=in_a, backward=True)
+        for frame in inp.decode(in_a):
+            if frame.time is None:
+                continue
+            if frame.time < start:
+                continue
+            if frame.time > end:
+                break
+            for resampled in resampler.resample(frame):
+                # pts=None lets the encoder lay the frames end to end, which is
+                # what makes the clip start at zero instead of at `start`.
+                resampled.pts = None
+                for packet in out_a.encode(resampled):
+                    out.mux(packet)
+
+        for packet in out_a.encode():
+            out.mux(packet)
+
+
 def cut_clip(
     source: Path,
     dest: Path,
@@ -169,13 +220,21 @@ def cut_clip(
     cut_start = max(0.0, start - padding_seconds)
     cut_end = min(duration, end + padding_seconds) if duration else end + padding_seconds
 
-    keyframe = _keyframe_before(source, cut_start)
-    gap = cut_start - keyframe
-    method = "copy" if gap <= KEYFRAME_TOLERANCE_SECONDS else "reencode"
+    kind = media_kind(source)
+    if kind == "audio":
+        # No video track, so there are no keyframes to align to and nothing to
+        # report about them.
+        keyframe, gap, method = cut_start, 0.0, "reencode"
+    else:
+        keyframe = _keyframe_before(source, cut_start)
+        gap = cut_start - keyframe
+        method = "copy" if gap <= KEYFRAME_TOLERANCE_SECONDS else "reencode"
 
     dest.parent.mkdir(parents=True, exist_ok=True)
     began = time.perf_counter()
-    if method == "copy":
+    if kind == "audio":
+        _reencode_audio(source, dest, cut_start, cut_end)
+    elif method == "copy":
         _stream_copy(source, dest, cut_start, cut_end)
     else:
         _reencode(source, dest, cut_start, cut_end)
@@ -184,6 +243,7 @@ def cut_clip(
     actual, _ = _probe(dest)
     return {
         "path": dest,
+        "kind": kind,
         "method": method,
         "requested_start": round(cut_start, 3),
         "requested_end": round(cut_end, 3),
