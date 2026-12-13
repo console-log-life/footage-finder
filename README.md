@@ -335,13 +335,88 @@ All six items put their highest score on the right call:
 | customer asked to close the account | Call 4 · Account closure | 1:00–1:16 | 0.63 |
 | customer expressed frustration | Call 3 · Insurance claim | 1:23–1:37 | 0.24 |
 
-Five of the six also land on genuinely correct evidence text. The sixth does not:
-**"customer expressed frustration" picks the right call but the wrong moment in
-it.** It scores 0.24 on the polite closing exchange, against 0.22 on the chunk
-that actually contains *"this is exactly what frustrates me"*. Affect is what
-MiniLM handles worst, and those two scores are a rounding error apart. That one
-row is the clearest argument for the whole framing: a reviewer clicking the cell
-finds the wrong moment in seconds, where a green tick would have hidden it.
+Five of the six also land on genuinely correct evidence text, though one of them
+starts just after the phrase it matched - see below. The sixth lands on the wrong
+text outright: **"customer expressed frustration" picks the right call but the
+wrong moment in it.** It scores 0.243 on the polite closing exchange, against
+0.205 on the chunk that actually contains *"this is exactly what frustrates me"*.
+Affect is what MiniLM handles worst, and both scores sit so low that the ordering
+between them carries almost no signal. That one row is the clearest argument for
+the whole framing: a reviewer clicking the cell finds the wrong moment in seconds,
+where a green tick would have hidden it.
+
+### What a check of all five found
+
+Every call was then checked three ways: the audio against the scripts it was read
+from, the transcripts against the audio, and each cell of the table above against
+the moment it points at.
+
+The voices are right. All 63 turns across the five calls are byte-identical to a
+fresh render in the voice the script assigns, with every 0.35s gap intact, so no
+voice drifts mid-call and no name sits on the wrong gender. Four other things are
+worth knowing before reading the table.
+
+**`base` mis-hears three of the five agent names.** The audio says them
+correctly; the transcript does not.
+
+| Script | Transcript | Call |
+|---|---|---|
+| Aditya | **Auditya** | 3 |
+| Meera | **Mira** | 4 |
+| Sameer | **Samir** | 5 |
+| Rohan, Priya | correct | 1, 2 |
+
+"Northwind bank" also comes out as one word, *Northwindbank*, once in call 2, and
+elsewhere `lapsed` becomes "laps", `fraud` becomes "fraught", `routed` becomes
+"rooted" and `noted` becomes "no did". Searching these calls for a name, or for
+"fraud", will therefore miss. A vocabulary prompt would fix some of it and cause
+its own errors - see [The vocabulary prompt is
+opt-in](#the-vocabulary-prompt-is-opt-in).
+
+**Speaker turns run together.** 0.35s of silence between turns is not long enough
+for Whisper's voice-activity detection to decide a turn has ended, so a good
+fraction of every call's segments contain both speakers:
+
+| Call | Segments mixing both speakers |
+|---|---|
+| 1 · Card dispute | 9 of 23 |
+| 2 · Loan EMI reminder | 11 of 26 |
+| 3 · Insurance claim | 11 of 25 |
+| 4 · Account closure | 7 of 25 |
+| 5 · KYC update | 7 of 16 |
+
+From call 5: `5.60-11.20  "Am I speaking with the account holder? Yes, speaking.
+What is this about?"` - agent and customer in one segment. Nothing in the pipeline
+labels speakers, so this breaks nothing downstream, but it is why a result's text
+sometimes starts in the middle of the other person's sentence. A longer gap
+(`make_calls.py --gap 0.8`) is the first thing to try if these are ever rebuilt.
+They were deliberately left alone: regenerating moves every timestamp in the table
+above, and the point of publishing measured numbers is that they stay the ones
+that were measured.
+
+**The late-fee cell starts just after the phrase it matched.** The words "late
+payment fee of 500 Rupees" end at 55.92s and the winning chunk begins at 55.9s, so
+clicking that cell starts playback at *"plus taxes, and the overdue amount
+attracts an additional penal interest of 2% per month"*. That is still a penalty
+disclosure in the right call, but the literal phrase sits in the chunk before it.
+A 15s window with 3s of overlap will do this sometimes; overlap lowers the odds,
+it does not remove them.
+
+**The frustration row is a known weak spot, and the reason generalises.** The
+chunk at 1:23 wins *every* behaviour-style phrasing tried against call 3 -
+"customer is angry and losing patience" at 0.37, "customer complains about being
+frustrated and ignored" at 0.25, and even "agent greeted the customer politely" at
+0.23, where the greeting is plainly at 0:00. Only the literal sentence "this is
+exactly what frustrates me" retrieves the right chunk, and only by 0.092 to 0.090.
+
+The four items that work share vocabulary with what is actually said aloud:
+*refund*, *close the account*, *OTP*, *interest rate* are words someone speaks.
+Frustration is shown in behaviour and never named, so there is no shared
+vocabulary for the embedding to match, and an abstract third-person description
+lands on whichever chunk sounds most like a generic call-centre exchange.
+Rewording the item did not fix it, so it was left exactly as it is: **items about
+conduct rather than content are where this approach is weakest**, and that row is
+more useful visible than quietly rephrased into one that happens to work.
 
 ### Footage and calls in one index
 
@@ -667,8 +742,14 @@ accepted range in the set, 19 seconds against a 30-second chunk window.
 - **The call audit is a demo, not a benchmark, and it finds evidence rather than
   reaching a verdict.** The calls are synthetic text-to-speech read from scripts
   the same person wrote the checklist for, and TTS audio is far cleaner than a
-  real phone line. One of the six items already picks the right call but the
-  wrong moment in it. See "Call audit demo (synthetic)" above.
+  real phone line. A check of all five found three things worth knowing: `base`
+  mis-hears three of the five agent names (Aditya becomes "Auditya"), the 0.35s
+  gap between turns is too short for Whisper to split speakers so many segments
+  contain both, and items about conduct rather than content are the weak spot -
+  "customer expressed frustration" picks the right call but the wrong moment,
+  because frustration is shown in behaviour rather than said in words the
+  embedding can match. See [What a check of all five
+  found](#what-a-check-of-all-five-found).
 - **Audio-only files are supported, and clips cut from them are re-encoded.** A
   clip from a video can often be stream-copied; an audio clip is always
   re-encoded to AAC in an .m4a, because the source may be PCM .wav, which MP4
