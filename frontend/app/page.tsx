@@ -25,7 +25,7 @@ type Status = "idle" | "indexing" | "ready" | "error";
 const EXAMPLE_QUERIES = [
   "how does the laser measure distance",
   "why study an asteroid instead of meteorites",
-  "how did you stop users being billed more than once",
+  "why bring the sample back to Earth",
 ];
 
 export default function Home() {
@@ -261,7 +261,7 @@ export default function Home() {
   return (
     <main className="mx-auto w-full max-w-6xl px-5 pb-16 pt-10 sm:pt-14">
       <header className="mx-auto max-w-2xl text-center">
-        <h1 className="text-xl font-semibold tracking-tight text-mist-50">
+        <h1 className="text-4xl font-bold tracking-tight text-mist-50">
           Footage Finder
         </h1>
         <p className="mt-1.5 text-sm text-mist-400">
