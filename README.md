@@ -11,7 +11,10 @@ explain why an asteroid sample beats meteorites, even though neither of them say
 "space rocks" or "fallen to the ground". Matching is on meaning, not on text, so you
 do not have to recall the phrasing.
  
-Everything runs locally. No paid APIs, no API keys.
+Everything runs locally. No paid APIs, no API keys — and after a one-time model
+download, no network at all: measured at **0 DNS lookups and 0 TCP connects**
+across transcription, search and clip export. See
+[Runs fully offline](#runs-fully-offline).
  
 ![Footage Finder: a search result list beside the video player](docs/screenshots/desktop-1280x800.png)
  
@@ -328,6 +331,95 @@ the eval numbers stay comparable.
 
 ---
 
+## Runs fully offline
+
+Nothing here calls a paid API, and after the models are cached nothing calls the
+network at all. That is checked rather than claimed.
+
+### Setting it up
+
+```powershell
+# once: fetch faster-whisper and the sentence-transformer into the local cache
+cd backend
+..\.venv\Scripts\python scripts\prefetch_models.py
+
+# from then on, in every shell that runs the backend or the CLIs
+$env:HF_HUB_OFFLINE = "1"
+$env:TRANSFORMERS_OFFLINE = "1"
+..\.venv\Scripts\python -m uvicorn app.main:app --port 8000
+```
+
+Those two variables do not merely express a preference: they turn an attempted
+download into an immediate error. Verified by pointing `HF_HOME` at an empty
+folder with both set — loading the embedding model fails with
+*"We couldn't connect to 'https://huggingface.co' … couldn't find it in the
+cached files"* rather than quietly downloading. So when the real cache is in
+place and everything works, that is proof the files came from disk.
+
+### What was verified offline
+
+With both variables set, against the live backend: **ingest** (uploading a 12s
+audio file, transcribed and indexed in 4.4s), **search**, **clip export**
+(audio, 24.1s out), and the **call audit** (6 items × 5 calls) all returned 200
+and correct results. `tests/browser_test.py` was also run end to end against the
+offline backend.
+
+Network activity was measured at the socket layer — every DNS lookup and TCP
+connect the process attempts — across transcription, search and clip export in
+one run:
+
+| | external DNS + TCP attempts | elapsed |
+|---|---|---|
+| with `HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1` | **0** | 29.5s |
+| without them | 2 (`huggingface.co`, then a TCP connect to it) | 42.5s |
+
+The flags are worth setting even on a connected machine: **the unflagged run was
+13 seconds slower**, waiting on a round trip to re-check files it already had.
+Watching `requests` instead of sockets is misleading here — `Session.request`
+is still called in offline mode and raises inside an adapter, so it looks like
+traffic that never happens.
+
+**ChromaDB telemetry is off.** `store.py` constructs the client with
+`anonymized_telemetry=False`; confirmed at runtime that the setting is `False`
+and that `posthog.disabled` is `True`, so the capture calls Chroma makes
+short-circuit without sending.
+
+### Measured on this laptop
+
+12th Gen Intel Core i5-1235U, 10 cores / 12 threads, **7.7 GB RAM, CPU only** (no
+CUDA), Windows 11, Python 3.12. Whisper `base`, `int8`, 4 threads. Reproduce with
+`python scripts/bench.py all`.
+
+| | Measured |
+|---|---|
+| Peak RAM, transcription | **409 MB** (180s video) · 357 MB (97s call) |
+| Peak RAM, search | **434 MB** (model + 110-chunk index + 20 queries) |
+| Peak RAM, clip export | 222 MB |
+| Transcription, `base` | **9.3s per minute of audio** (180s video) · 9.7s/min (97s call) — about 0.16x realtime |
+| Transcription, `small` | *not measured, not enough free RAM* (911 MB free at the time; the bench refuses under 2 GB) |
+| Search latency, warm | **median 31 ms** over 20 queries (min 22 ms, max 54 ms) |
+| Search, first query | 7.9s — one-time embedding-model load, paid once per process |
+| Clip export, stream copy | **0.09s** for a 16.0s cut (24.6 MB) |
+| Clip export, re-encode | **52.4s** for a 36.1s cut (13.4 MB) |
+| Clip export, audio | 0.64s for a 24.1s cut (0.21 MB) |
+| Disk, models | **239 MB** (whisper `base` 148 MB + all-MiniLM-L6-v2 92 MB) |
+| Disk, index | **4.2 MB** ChromaDB + 0.1 MB cached transcripts, for 9 recordings / 110 chunks |
+
+Two of those are worth reading twice. **Re-encoding a clip costs 52s where a
+stream copy costs 0.09s** — a factor of roughly 580 — which is why the clipper
+only re-encodes when the nearest keyframe is more than 0.25s from the cut, and
+reports in `X-Clip-Method` which one it did. And **search is 31 ms while the
+first query is 7.9s**: essentially all of that is loading the embedding model, so
+the cost is per process, not per query.
+
+The peak RAM figures also explain a design decision that otherwise looks odd.
+Transcription peaks at 409 MB and search at 434 MB; on a machine that routinely
+has under 1 GB free, holding both at once is what used to produce `mkl_malloc`
+failures. That is why `sentence_transformers` is imported lazily inside
+`get_embedder()` and why Whisper is released before the embedding model loads.
+
+---
+
 ## Test footage
  
 Interview footage: NASA's Goddard Space Flight Center (OSIRIS-REx Interview
@@ -553,6 +645,8 @@ footage-finder/
 │  ├─ scripts/
 │  │  ├─ ingest.py              CLI: transcribe + chunk + index
 │  │  ├─ make_calls.py          CLI: scripts -> call audio, offline TTS
+│  │  ├─ prefetch_models.py     CLI: cache the models for offline running
+│  │  ├─ bench.py               CLI: RAM, speed and disk on this machine
 │  │  ├─ backfill_kind.py       CLI: one-time video/call tag migration
 │  │  ├─ search_cli.py          CLI: search
 │  │  ├─ eval.py                CLI: top-1 / top-3 accuracy
