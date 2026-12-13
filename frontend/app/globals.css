@@ -1,1 +1,44 @@
 @import "tailwindcss";
+
+/* One place for the palette. Tailwind v4 turns each --color-* token into the
+   matching utilities (bg-ink-900, text-mist-400, border-edge, ...), so the theme
+   is declared here rather than scattered through class names as hex values. */
+@theme {
+  --color-ink-950: #0b0b0f; /* page */
+  --color-ink-900: #15151c; /* panels */
+  --color-ink-800: #1b1b24; /* raised / hover */
+  --color-edge: #26262f; /* hairlines */
+  --color-edge-strong: #35354a; /* hairlines that need to be seen */
+
+  --color-mist-50: #f4f4f8; /* headings */
+  --color-mist-200: #c9c9d6; /* body */
+  --color-mist-400: #8e8ea6; /* secondary */
+  --color-mist-600: #5c5c73; /* faint */
+
+  --color-accent-300: #c4b5fd;
+  --color-accent-400: #a78bfa;
+  --color-accent-500: #8b5cf6;
+}
+
+/* The font comes from next/font, which exposes it as a CSS variable. `inline`
+   keeps the reference rather than freezing today's value into the token. */
+@theme inline {
+  --font-sans: var(--font-inter), ui-sans-serif, system-ui, sans-serif;
+}
+
+/* A dark page with a light caret and selection: the browser defaults for both
+   are tuned for white backgrounds and look wrong here. */
+html {
+  color-scheme: dark;
+}
+
+::selection {
+  background-color: var(--color-accent-500);
+  color: #fff;
+}
+
+/* Tame the scrollbar so it does not draw a bright stripe down a dark page. */
+* {
+  scrollbar-color: var(--color-edge-strong) transparent;
+  scrollbar-width: thin;
+}

@@ -249,7 +249,14 @@ def main() -> int:
                 print(f"  result {i + 1}: in {result['filename']}, not loaded "
                       f"-> expect a prompt, not a seek")
                 results.nth(i).click()
-                prompt = page.locator(f"text=Choose {result['filename']} to play")
+                # The UI shows a friendly title rather than the filename, so the
+                # prompt is found by its test id instead of by matching text.
+                prompt = (
+                    page.locator("li")
+                    .filter(has=page.locator("[data-testid=result]"))
+                    .nth(i)
+                    .locator("[data-testid=needs-file]")
+                )
                 if prompt.count() == 0:
                     failures.append(
                         f"result {i + 1} is unplayable but the UI offered no prompt"
@@ -370,6 +377,11 @@ def main() -> int:
                 failures.append(f"CSV export: header {header}, {len(rows) - 1} data rows")
 
         # --- layout at both sizes ---
+        # Back to the top first: the clicks above scrolled the page, and a
+        # screenshot of a half-scrolled page is no use in the README.
+        page.evaluate("() => window.scrollTo(0, 0)")
+        page.wait_for_timeout(300)
+
         print("\nlayout, desktop 1280x800:")
         if not layout_report(page, "desktop"):
             failures.append("desktop layout: video cropped, overflowing or distorted")
@@ -377,6 +389,7 @@ def main() -> int:
 
         print("\nlayout, mobile 390x844:")
         page.set_viewport_size(MOBILE)
+        page.evaluate("() => window.scrollTo(0, 0)")
         page.wait_for_timeout(600)  # let the responsive grid settle
         if not layout_report(page, "mobile"):
             failures.append("mobile layout: video cropped, overflowing or distorted")

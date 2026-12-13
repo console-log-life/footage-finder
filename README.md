@@ -391,10 +391,14 @@ footage-finder/
 │  ├─ evals/TEMPLATE.json       starting point for your own eval files
 │  └─ data/                     transcripts, chroma, uploads, clips (all gitignored)
 └─ frontend/
-   ├─ app/page.tsx              the single screen
-   ├─ components/               UploadBox, SearchBar, ResultList, VideoList,
-   │                             VideoPlayer
-   └─ lib/api.ts                typed backend client
+   ├─ app/
+   │  ├─ page.tsx               the single screen
+   │  └─ globals.css            the dark theme's colour tokens
+   ├─ components/               SearchBar, ResultList, VideoList, VideoPlayer,
+   │                             FilePicker
+   └─ lib/
+      ├─ api.ts                 typed backend client
+      └─ titles.ts              filenames -> readable video titles
 ```
 
 ## Pinned dependencies worth knowing about

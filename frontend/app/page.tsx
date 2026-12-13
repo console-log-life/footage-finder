@@ -2,9 +2,9 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 
+import FilePicker from "@/components/FilePicker";
 import ResultList from "@/components/ResultList";
 import SearchBar from "@/components/SearchBar";
-import UploadBox from "@/components/UploadBox";
 import VideoList from "@/components/VideoList";
 import VideoPlayer from "@/components/VideoPlayer";
 import {
@@ -16,8 +16,17 @@ import {
   type SearchResult,
   type VideoInfo,
 } from "@/lib/api";
+import { displayTitle } from "@/lib/titles";
 
 type Status = "idle" | "indexing" | "ready" | "error";
+
+// Shown as chips under the search field. Phrased as questions rather than
+// keywords, because that is the thing this tool does that Ctrl+F does not.
+const EXAMPLE_QUERIES = [
+  "how does the laser measure distance",
+  "why study an asteroid instead of meteorites",
+  "how did you stop users being billed more than once",
+];
 
 export default function Home() {
   const videoRef = useRef<HTMLVideoElement>(null);
@@ -90,6 +99,11 @@ export default function Home() {
 
   const handleFileSelected = useCallback(
     async (file: File) => {
+      // video_id is the filename without its extension, which is what the title
+      // map is keyed by. Derived here so status messages can name the video the
+      // way the rest of the UI does, instead of printing a filename.
+      const title = displayTitle(file.name.replace(/\.[^.]+$/, ""), file.name);
+
       // Show it straight away: playback is local and never waits on the backend.
       setObjectUrls((previous) => {
         const next = new Map(previous);
@@ -107,30 +121,28 @@ export default function Home() {
       // and re-transcribe content the server already has - several minutes and,
       // for the NASA interviews, the better part of a gigabyte each. Name plus
       // exact byte count is a good enough identity check for local files.
-      const known = videos.find(
+      const known = videos.some(
         (v) => v.filename === file.name && v.size_bytes === file.size,
       );
       if (known) {
         setStatus("ready");
         setMessage(
-          `${file.name} is already indexed (${known.chunk_count} chunks). ` +
-            `Loaded for playback without re-uploading.`,
+          `${title} is already indexed. Loaded for playback — nothing was uploaded.`,
         );
         return;
       }
 
       setStatus("indexing");
       setMessage(
-        `Transcribing and indexing ${file.name} on your machine. This takes a few minutes.`,
+        `Transcribing ${title} on your machine. This takes a few minutes.`,
       );
 
       try {
         const info = await uploadVideo(file);
         setStatus("ready");
         setMessage(
-          `Indexed ${info.chunk_count} chunks from ${info.segment_count} segments ` +
-            `(${Math.round(info.duration_seconds)}s of video, transcribed in ` +
-            `${Math.round(info.transcribed_in_seconds)}s). Added to the library.`,
+          `Indexed ${title} — ${Math.round(info.duration_seconds)}s of video, ` +
+            `transcribed in ${Math.round(info.transcribed_in_seconds)}s.`,
         );
         await refreshVideos();
       } catch (error) {
@@ -168,13 +180,22 @@ export default function Home() {
   const handleSelect = useCallback(
     (result: SearchResult) => {
       const video = videoRef.current;
-      if (!video) return;
+      if (!video) {
+        // Nothing is loaded at all, so there is no element to seek.
+        setActiveRank(result.rank);
+        setPlaybackNote(
+          `Choose ${displayTitle(result.video_id, result.filename)} to play this result.`,
+        );
+        return;
+      }
 
       const url = objectUrls.get(result.filename);
       if (!url) {
         // Indexed but not playable in this session. Say which file is needed.
         setActiveRank(result.rank);
-        setPlaybackNote(`Choose ${result.filename} to play this result.`);
+        setPlaybackNote(
+          `Choose ${displayTitle(result.video_id, result.filename)} to play this result.`,
+        );
         return;
       }
 
@@ -227,53 +248,83 @@ export default function Home() {
     videos.filter((v) => v.has_source).map((v) => v.video_id),
   );
   const activeSrc = activeFilename ? objectUrls.get(activeFilename) ?? null : null;
+  const activeVideo = videos.find((v) => v.filename === activeFilename);
+  const activeTitle = activeFilename
+    ? displayTitle(activeVideo?.video_id ?? activeFilename, activeFilename)
+    : null;
+
+  const notices = [searchError, clipError, playbackNote, message].filter(Boolean);
+  // Before the first search there is nothing to put beside the player, so the
+  // two-column grid would just leave a large hole on the left.
+  const hasResults = results.length > 0;
 
   return (
-    <main className="mx-auto max-w-5xl px-5 py-10">
-      <header className="mb-6">
-        <h1 className="text-2xl font-semibold tracking-tight text-zinc-900">
+    <main className="mx-auto w-full max-w-6xl px-5 pb-16 pt-10 sm:pt-14">
+      <header className="mx-auto max-w-2xl text-center">
+        <h1 className="text-xl font-semibold tracking-tight text-mist-50">
           Footage Finder
         </h1>
-        <p className="mt-1 text-sm text-zinc-500">
-          Search across your videos by meaning, then jump straight to the moment.
+        <p className="mt-1.5 text-sm text-mist-400">
+          Search across your footage by meaning, then jump straight to the moment.
         </p>
       </header>
 
-      <div className="mb-6 space-y-3">
-        <UploadBox
-          fileName={activeFilename}
-          status={status}
-          message={message}
-          onFileSelected={handleFileSelected}
+      <section className="mx-auto mt-7 max-w-2xl">
+        <SearchBar
+          disabled={status === "indexing"}
+          searching={searching}
+          examples={EXAMPLE_QUERIES}
+          onSearch={handleSearch}
         />
-        <VideoList videos={videos} loadedFilenames={loadedFilenames} />
-      </div>
+      </section>
 
-      <div className="grid gap-6 md:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
-        <VideoPlayer src={activeSrc} videoRef={videoRef} />
-
-        <section className="flex min-w-0 flex-col gap-4">
-          <SearchBar
+      <section className="mx-auto mt-5 max-w-2xl space-y-2">
+        <VideoList videos={videos} loadedFilenames={loadedFilenames}>
+          <FilePicker
+            label="Add video"
+            variant="quiet"
             disabled={status === "indexing"}
-            searching={searching}
-            onSearch={handleSearch}
+            onFileSelected={handleFileSelected}
           />
+        </VideoList>
 
-          {searchError && <p className="text-sm text-red-600">{searchError}</p>}
-          {clipError && <p className="text-sm text-red-600">{clipError}</p>}
-          {playbackNote && <p className="text-sm text-amber-700">{playbackNote}</p>}
+        {/* One quiet strip for everything the app has to say, rather than a
+            different coloured box per state. */}
+        {notices.map((notice) => (
+          <p
+            key={notice}
+            className={`px-1 text-xs leading-relaxed ${
+              status === "error" && notice === message
+                ? "text-red-400"
+                : searchError === notice || clipError === notice
+                  ? "text-red-400"
+                  : "text-mist-400"
+            }`}
+          >
+            {notice}
+          </p>
+        ))}
+      </section>
 
+      <div
+        className={
+          hasResults
+            ? "mt-8 grid gap-6 lg:grid-cols-[minmax(0,1fr)_minmax(0,24rem)]"
+            : "mx-auto mt-8 max-w-2xl"
+        }
+      >
+        <section className="flex min-w-0 flex-col gap-3">
           {searchedFor && !searching && results.length === 0 && !searchError && (
-            <p className="text-sm text-zinc-500">
+            <p className="text-sm text-mist-400">
               No matches for “{searchedFor}”.
             </p>
           )}
 
           {results.length > 0 && (
             <>
-              <div className="flex items-baseline justify-between gap-3">
-                <p className="text-xs uppercase tracking-wide text-zinc-400">
-                  {results.length} results — click one to jump
+              <div className="flex items-center justify-between gap-3 px-1">
+                <p className="text-xs text-mist-600">
+                  {results.length} moments — click one to jump
                 </p>
                 {/* A GET endpoint, so a plain download link is enough: no fetch,
                     no blob, and the filename comes from the server. */}
@@ -282,9 +333,9 @@ export default function Home() {
                     href={momentsExportUrl(searchedFor, "csv", 20)}
                     download
                     data-testid="export-csv"
-                    className="shrink-0 text-xs font-medium text-zinc-600 underline decoration-zinc-300 underline-offset-2 hover:text-zinc-900"
+                    className="shrink-0 rounded-full border border-edge px-3 py-1 text-xs text-mist-400 transition hover:border-accent-400 hover:text-mist-50"
                   >
-                    Export moments (CSV)
+                    Export CSV
                   </a>
                 )}
               </div>
@@ -299,6 +350,25 @@ export default function Home() {
               />
             </>
           )}
+        </section>
+
+        {/* Second in the DOM, so mobile reads search -> results -> player, and
+            sticky on desktop so the video stays put while results scroll. */}
+        <section
+          className={`min-w-0 ${hasResults ? "lg:sticky lg:top-6 lg:self-start" : ""}`}
+        >
+          <VideoPlayer
+            src={activeSrc}
+            title={activeTitle}
+            videoRef={videoRef}
+            picker={
+              <FilePicker
+                label="Choose a video"
+                disabled={status === "indexing"}
+                onFileSelected={handleFileSelected}
+              />
+            }
+          />
         </section>
       </div>
     </main>
