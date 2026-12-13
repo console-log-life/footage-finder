@@ -38,13 +38,16 @@ ROOT = Path(__file__).resolve().parent.parent
 # video is actually on disk wins, so the test still runs on a machine that has the
 # sample but not the datasets, or the other way round.
 CANDIDATES: list[tuple[str, Path]] = [
-    (
-        "how did you stop users being billed more than once",
-        ROOT / "sample" / "sample.mp4",
-    ),
+    # The NASA interview comes first: it is the footage the README screenshots
+    # should show, and the one a reader can get hold of themselves.
     (
         "how does the instrument bounce light off the surface to measure it",
         ROOT / "datasets" / "nasa" / "OSIRIS-REx_Interview_Tim_Haltigin.mp4",
+    ),
+    # Fallback for a machine that has the sample but not the datasets.
+    (
+        "how did you stop users being billed more than once",
+        ROOT / "sample" / "sample.mp4",
     ),
 ]
 SHOTS = ROOT / "docs" / "screenshots"
