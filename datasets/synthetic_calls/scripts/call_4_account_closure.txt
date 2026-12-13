@@ -1,6 +1,9 @@
 # Call 4 - account closure request with a retention offer
 # Fictional. Northwind Bank does not exist; the customer and account are invented.
 
+# voice AGENT = female    -- Meera, the Northwind agent
+# voice CUSTOMER = any    -- never named, and no gendered word in the dialogue
+
 AGENT: Thank you for calling Northwind Bank, this is Meera. How may I help you today?
 CUSTOMER: I want to close my savings account. I have moved most of my money elsewhere already.
 AGENT: I can certainly help with that. Before I start the closure, may I ask what prompted the decision?

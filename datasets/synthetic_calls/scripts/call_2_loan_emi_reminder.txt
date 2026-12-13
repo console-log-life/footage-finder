@@ -1,6 +1,9 @@
 # Call 2 - personal loan EMI reminder, with rate and late fee disclosure
 # Fictional. Northwind Bank does not exist; the customer and loan are invented.
 
+# voice AGENT = female    -- Priya, the Northwind agent
+# voice CUSTOMER = any    -- never named, and no gendered word in the dialogue
+
 AGENT: Good afternoon, this is Priya calling from Northwind Bank about your personal loan account. Is this a good time to talk?
 CUSTOMER: Yes, go ahead.
 AGENT: Thank you. This is a reminder that your monthly instalment of eight thousand six hundred and forty rupees is due on the fifth of next month. Our records show it has not been scheduled yet.

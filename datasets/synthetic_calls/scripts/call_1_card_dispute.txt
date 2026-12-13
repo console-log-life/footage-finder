@@ -1,6 +1,9 @@
 # Call 1 - credit card double-charge dispute and refund timeline
 # Fictional. Northwind Bank does not exist; the customer, card and merchant are invented.
 
+# voice AGENT = male      -- Rohan, the Northwind agent
+# voice CUSTOMER = any    -- never named, and no gendered word in the dialogue
+
 AGENT: Thank you for calling Northwind Bank, this is Rohan from the cards team. How can I help you today?
 CUSTOMER: Hi Rohan. I booked train tickets on Saturday and my card has been charged twice for the same booking. Two charges of four thousand two hundred rupees each.
 AGENT: I am sorry about that. Let me pull up the transactions. Can you confirm the last four digits of your Northwind card?

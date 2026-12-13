@@ -1,6 +1,9 @@
 # Call 3 - insurance claim status, frustrated customer
 # Fictional. Northwind Bank and its insurance arm do not exist; the claim is invented.
 
+# voice AGENT = male      -- Aditya, the Northwind agent
+# voice CUSTOMER = any    -- never named, and no gendered word in the dialogue
+
 AGENT: Northwind Bank insurance services, this is Aditya speaking. How can I help?
 CUSTOMER: This is the fourth time I am calling about the same claim. Honestly, I am losing patience. Nobody has called me back once.
 AGENT: I understand, and I am sorry you have had to chase this. May I take the claim reference so I can see exactly where it stands?

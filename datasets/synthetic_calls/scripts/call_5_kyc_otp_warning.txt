@@ -1,6 +1,9 @@
 # Call 5 - KYC update, with an explicit warning never to share an OTP
 # Fictional. Northwind Bank does not exist; the customer and reference are invented.
 
+# voice AGENT = male      -- Sameer, the Northwind agent
+# voice CUSTOMER = any    -- never named, and no gendered word in the dialogue
+
 AGENT: Good morning, this is Sameer calling from Northwind Bank regarding your periodic KYC update. Am I speaking with the account holder?
 CUSTOMER: Yes, speaking. What is this about?
 AGENT: Your know your customer details are due for a refresh. Your address proof on file is from four years ago, so we need a current one to keep the account fully operational.

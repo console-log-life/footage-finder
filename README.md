@@ -265,10 +265,42 @@ cd backend
 ```
 
 `make_calls.py` needs two different installed voices and uses no network at all;
-run it with `--list-voices` to see what your machine has. Agent and customer get
-different voices on purpose: with one voice the turns run together and Whisper
-stops breaking segments on speaker changes, so a result's timestamp lands
-mid-exchange.
+run it with `--list-voices` to see what your machine has, and their genders.
+
+**Each speaker's voice matches the gender its name implies.** Declared per
+script, next to the name it describes:
+
+```
+# voice AGENT = female    -- Priya, the Northwind agent
+# voice CUSTOMER = any    -- never named, and no gendered word in the dialogue
+```
+
+An earlier version used one fixed voice for every agent, which gave Priya
+(call 2) and Meera (call 4) a man's voice. Gendered speakers are now assigned
+first, because they have fewer options — letting an unnamed speaker take the only
+female voice and *then* discovering Priya needs it is exactly how that bug
+happens. A speaker with no implied gender takes a voice of the opposite gender to
+the other speaker where it can, so the two are easy to tell apart. If a call ever
+needs two voices of one gender and the machine has only one, generation stops and
+tells you to install a voice or rename the character — it will not quietly put a
+woman's name on a man's voice.
+
+Agent and customer always get different voices, which matters for more than
+realism: with one voice the turns run together and Whisper stops breaking
+segments on speaker changes, so a result's timestamp lands mid-exchange.
+
+On this machine (David male, Zira female, Hazel female) that resolves to:
+
+| Call | Agent | Voice | Customer voice |
+|---|---|---|---|
+| 1 · Card dispute | Rohan | David (male) | Zira |
+| 2 · Loan EMI reminder | Priya | **Zira (female)** | David |
+| 3 · Insurance claim | Aditya | David (male) | Zira |
+| 4 · Account closure | Meera | **Zira (female)** | David |
+| 5 · KYC update | Sameer | David (male) | Zira |
+
+No customer is named and no script contains *sir*, *ma'am*, *Mr/Ms* or a
+gendered pronoun, so no character had to be renamed.
 
 `--chunk-seconds 15 --overlap 3` matters as much. The 30s/5s defaults suit an
 interview, where stating one idea takes most of a minute. In a 90-second call a
@@ -296,12 +328,12 @@ All six items put their highest score on the right call:
 
 | Checklist item | Best call | Moment | Score |
 |---|---|---|---|
-| agent disclosed the interest rate | Call 2 · Loan EMI reminder | 0:34–0:52 | 0.37 |
-| agent mentioned a late fee or penalty | Call 2 · Loan EMI reminder | 0:58–1:16 | 0.44 |
-| agent warned the customer not to share an OTP | Call 5 · KYC update | 0:48–1:06 | 0.51 |
-| customer asked for a refund | Call 1 · Card dispute | 0:45–1:05 | 0.42 |
-| customer asked to close the account | Call 4 · Account closure | 0:59–1:16 | 0.63 |
-| customer expressed frustration | Call 3 · Insurance claim | 1:23–1:36 | 0.24 |
+| agent disclosed the interest rate | Call 2 · Loan EMI reminder | 0:23–0:44 | 0.40 |
+| agent mentioned a late fee or penalty | Call 2 · Loan EMI reminder | 0:55–1:15 | 0.43 |
+| agent warned the customer not to share an OTP | Call 5 · KYC update | 0:48–1:04 | 0.51 |
+| customer asked for a refund | Call 1 · Card dispute | 0:34–0:53 | 0.42 |
+| customer asked to close the account | Call 4 · Account closure | 1:00–1:16 | 0.63 |
+| customer expressed frustration | Call 3 · Insurance claim | 1:23–1:37 | 0.24 |
 
 Five of the six also land on genuinely correct evidence text. The sixth does not:
 **"customer expressed frustration" picks the right call but the wrong moment in
@@ -393,7 +425,7 @@ CUDA), Windows 11, Python 3.12. Whisper `base`, `int8`, 4 threads. Reproduce wit
 | | Measured |
 |---|---|
 | Peak RAM, transcription | **409 MB** (180s video) · 357 MB (97s call) |
-| Peak RAM, search | **434 MB** (model + 110-chunk index + 20 queries) |
+| Peak RAM, search | **434 MB** (model + 114-chunk index + 20 queries) |
 | Peak RAM, clip export | 222 MB |
 | Transcription, `base` | **15.6–17.2s per minute of audio**, three runs on a busy laptop (180s video, 34 segments every run) · 17.6s/min (97s call) |
 | Transcription, `small` | *not measured, not enough free RAM* (911 MB free at the time; the bench refuses under 2 GB) |
@@ -403,7 +435,7 @@ CUDA), Windows 11, Python 3.12. Whisper `base`, `int8`, 4 threads. Reproduce wit
 | Clip export, re-encode | **52.4s** for a 36.1s cut (13.4 MB) |
 | Clip export, audio | 0.64s for a 24.1s cut (0.21 MB) |
 | Disk, models | **239 MB** (whisper `base` 148 MB + all-MiniLM-L6-v2 92 MB) |
-| Disk, index | **4.2 MB** ChromaDB + 0.1 MB cached transcripts, for 9 recordings / 110 chunks |
+| Disk, index | **4.5 MB** ChromaDB + 0.1 MB cached transcripts, for 9 recordings / 114 chunks |
 
 Transcription is the one figure here that moves. An earlier set of runs on an
 idle machine measured 9.3s per minute; the runs above were taken with Chrome
@@ -553,7 +585,7 @@ against. Re-ingest with `--force --vocab-prompt` to reproduce it.
 The numbers above come from a video made for this project. This one does not.
  
 A 15-query test over about 28 minutes of real interview footage — three
-OSIRIS-REx clips, 69 chunks of the 110 in the index.
+OSIRIS-REx clips, 69 chunks of the 114 in the index.
  
 > **Status of `backend/evals/nasa.json`:** Queries were written without looking at
 > the transcript, from NASA's chapter titles. Expected ranges are NASA's
@@ -630,7 +662,7 @@ accepted range in the set, 19 seconds against a 30-second chunk window.
   browser plays local files through object URLs, which die on reload. After a
   refresh, search still works but results point at files the page can no longer
   open until you pick them again. The UI says which file it needs.
-- **Small scale.** Tested with 9 recordings and 110 chunks in ChromaDB. Nothing
+- **Small scale.** Tested with 9 recordings and 114 chunks in ChromaDB. Nothing
   here is tested at hundreds of videos or thousands of hours.
 - **The call audit is a demo, not a benchmark, and it finds evidence rather than
   reaching a verdict.** The calls are synthetic text-to-speech read from scripts

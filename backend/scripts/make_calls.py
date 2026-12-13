@@ -7,10 +7,15 @@ The voices are the SAPI5 voices that ship with Windows, driven through pyttsx3.
 Nothing is sent anywhere: there is no network call in this file or under it, which
 is the whole reason for using the built-in voices rather than a hosted TTS.
 
-Agent and customer get DIFFERENT voices. That matters for more than realism: with
-one voice the two speakers run together into a wall of speech and Whisper's
-segment boundaries stop lining up with the turns, so a result's timestamp lands
-mid-exchange.
+Each speaker's voice is chosen to MATCH THE GENDER ITS NAME IMPLIES, declared per
+script as "# voice AGENT = female". An earlier version used one fixed voice for
+every agent, which gave Priya and Meera a man's voice. The gender lives in the
+script because that is where the name lives.
+
+Agent and customer always get different voices. That matters for more than
+realism: with one voice the two speakers run together into a wall of speech and
+Whisper's segment boundaries stop lining up with the turns, so a result's
+timestamp lands mid-exchange.
 
 Every turn of every call is queued and then synthesized in one pass; see the
 comment in main() for why it cannot be done call by call.
@@ -24,6 +29,7 @@ Usage, from the backend/ folder:
 
 import argparse
 import os
+import re
 import sys
 import tempfile
 import wave
@@ -36,27 +42,40 @@ from app import config  # noqa: E402
 SCRIPTS_DIR = config.PROJECT_ROOT / "datasets" / "synthetic_calls" / "scripts"
 AUDIO_DIR = config.PROJECT_ROOT / "datasets" / "synthetic_calls" / "audio"
 
-# Which installed voice to prefer for each speaker, best first. Matched as a
-# substring of the voice name, case-insensitively. Anything not listed still
-# works: the fallback below just takes two different voices in the order the
-# system reports them, because "two distinct voices" is the real requirement and
-# which two they are is cosmetic.
-AGENT_VOICE_HINTS = ("david", "mark", "george", "ravi")
-CUSTOMER_VOICE_HINTS = ("zira", "hazel", "susan", "heera")
+# Order to prefer when several voices fit, best first, matched as a substring of
+# the voice name. This only breaks ties between equally valid choices - it never
+# overrides gender. Anything not listed still works and simply sorts last.
+VOICE_PREFERENCE = ("david", "zira", "hazel", "mark", "george", "susan", "heera")
 
 SPEAKERS = ("AGENT", "CUSTOMER")
 
+# "# voice AGENT = female" in a script. The gender belongs in the script because
+# that is where the NAME lives: "this is Priya" and "female" are one fact, and
+# splitting them across two files is how they drift apart.
+VOICE_DIRECTIVE = re.compile(
+    r"^#\s*voice\s+(AGENT|CUSTOMER)\s*=\s*(male|female|any)\b", re.IGNORECASE
+)
+DEFAULT_GENDER = "any"
 
-def parse_script(path: Path) -> list[tuple[str, str]]:
-    """Read a script into [(speaker, line), ...].
 
-    Blank lines and # comments are dropped. A line without a recognised
-    "SPEAKER:" prefix is an error rather than a silent skip: a typo that made a
-    turn vanish would leave a gap in the audio that nothing downstream reports.
+def parse_script(path: Path) -> tuple[list[tuple[str, str]], dict[str, str]]:
+    """Read a script into ([(speaker, line), ...], {speaker: gender}).
+
+    Blank lines and # comments are dropped, except the "# voice SPEAKER = ..."
+    directives, which say what each speaker's name implies. A line without a
+    recognised "SPEAKER:" prefix is an error rather than a silent skip: a typo
+    that made a turn vanish would leave a gap in the audio that nothing
+    downstream reports.
     """
     turns: list[tuple[str, str]] = []
+    genders = {speaker: DEFAULT_GENDER for speaker in SPEAKERS}
+
     for number, raw in enumerate(path.read_text(encoding="utf-8").splitlines(), start=1):
         line = raw.strip()
+        directive = VOICE_DIRECTIVE.match(line)
+        if directive:
+            genders[directive.group(1).upper()] = directive.group(2).lower()
+            continue
         if not line or line.startswith("#"):
             continue
         speaker, _, text = line.partition(":")
@@ -68,35 +87,84 @@ def parse_script(path: Path) -> list[tuple[str, str]]:
         turns.append((speaker, text.strip()))
     if not turns:
         raise ValueError(f"{path.name}: no turns found")
-    return turns
+    return turns, genders
 
 
-def pick_voices(engine) -> tuple[str, str, str, str]:
-    """Choose (agent_id, agent_name, customer_id, customer_name).
+class Voice(tuple):
+    """(id, name, gender) with readable field names."""
 
-    Raises if the machine cannot offer two different voices, which is the one
-    thing this script genuinely needs and cannot work around.
+    __slots__ = ()
+
+    def __new__(cls, vid: str, name: str, gender: str):
+        return super().__new__(cls, (vid, name, gender))
+
+    id = property(lambda self: self[0])
+    name = property(lambda self: self[1])
+    gender = property(lambda self: self[2])
+
+
+def installed_voices(engine) -> list[Voice]:
+    """Every usable voice, best-preferred first.
+
+    Gender comes from the driver rather than from guessing at the voice's name.
+    On Windows that is the SAPI token's own Gender attribute, which is what the
+    system itself uses, so "David is male" is not this script's opinion.
     """
-    voices = [(v.id, v.name) for v in engine.getProperty("voices")]
-    if len(voices) < 2:
-        raise RuntimeError(
-            f"need two different voices, this machine reports {len(voices)}: "
-            f"{[n for _, n in voices]}. Add a voice under Settings > Time & language "
-            "> Speech, or run with --list-voices to see what is installed."
-        )
+    voices = []
+    for v in engine.getProperty("voices"):
+        gender = (getattr(v, "gender", None) or "").lower()
+        voices.append(Voice(v.id, v.name, gender if gender in ("male", "female") else ""))
 
-    def first_match(hints: tuple[str, ...], taken: str | None) -> tuple[str, str] | None:
-        for hint in hints:
-            for vid, name in voices:
-                if hint in name.lower() and vid != taken:
-                    return vid, name
-        return None
+    def rank(voice: Voice) -> int:
+        lowered = voice.name.lower()
+        for index, hint in enumerate(VOICE_PREFERENCE):
+            if hint in lowered:
+                return index
+        return len(VOICE_PREFERENCE)
 
-    agent = first_match(AGENT_VOICE_HINTS, None) or voices[0]
-    customer = first_match(CUSTOMER_VOICE_HINTS, agent[0])
-    if customer is None:
-        customer = next((v for v in voices if v[0] != agent[0]))
-    return agent[0], agent[1], customer[0], customer[1]
+    return sorted(voices, key=rank)
+
+
+def assign_voices(genders: dict[str, str], voices: list[Voice]) -> dict[str, Voice]:
+    """Give each speaker a voice of the right gender, and never the same one twice.
+
+    Gendered speakers are placed first, because they have fewer options: letting
+    an unconstrained speaker take the only female voice and then discovering that
+    Priya needs it is how you end up with a woman's name on a man's voice, which
+    is the bug this function exists to prevent.
+
+    A speaker with no implied gender takes a voice of the OPPOSITE gender to the
+    other speaker where possible. Two speakers are easier to tell apart that way,
+    and Whisper's segmentation benefits from the contrast as much as a listener
+    does.
+    """
+    chosen: dict[str, Voice] = {}
+    # "any" sorts last: True > False.
+    for speaker in sorted(SPEAKERS, key=lambda s: genders.get(s, DEFAULT_GENDER) == "any"):
+        wanted = genders.get(speaker, DEFAULT_GENDER)
+        taken = {v.id for v in chosen.values()}
+        free = [v for v in voices if v.id not in taken]
+
+        if wanted == "any":
+            others = {v.gender for v in chosen.values()}
+            pool = [v for v in free if v.gender and v.gender not in others] or free
+        else:
+            pool = [v for v in free if v.gender == wanted]
+
+        if not pool:
+            matching = [v.name for v in voices if v.gender == wanted]
+            raise RuntimeError(
+                f"no free {wanted} voice for {speaker}. This machine has "
+                f"{len(matching)} {wanted} voice(s): {matching or 'none'}, and the "
+                "other speaker already needed one.\n"
+                "Either install another voice (Settings > Time & language > Speech "
+                "> Add voices), or rename one character in the script to the other "
+                "gender and update the '# voice' line and any sir/ma'am with it. "
+                "Never leave a name on a voice of the wrong gender."
+            )
+        chosen[speaker] = pool[0]
+
+    return chosen
 
 
 def queue_turn(engine, voice_id: str, text: str, dest: Path) -> None:
@@ -192,19 +260,27 @@ def main() -> int:
 
     engine = pyttsx3.init()
 
+    voices = installed_voices(engine)
+
     if args.list_voices:
-        for voice in engine.getProperty("voices"):
-            print(f"{voice.name}\n    {voice.id}")
+        for voice in voices:
+            print(f"{voice.name}  [{voice.gender or 'gender not reported'}]")
+            print(f"    {voice.id}")
         return hard_exit(0)
 
-    try:
-        agent_id, agent_name, customer_id, customer_name = pick_voices(engine)
-    except RuntimeError as error:
-        print(f"ERROR: {error}", file=sys.stderr)
+    if len(voices) < 2:
+        print(
+            f"ERROR: need two different voices, this machine reports {len(voices)}: "
+            f"{[v.name for v in voices]}. Add one under Settings > Time & language "
+            "> Speech, or run with --list-voices to see what is installed.",
+            file=sys.stderr,
+        )
         return hard_exit(1)
 
-    print(f"[calls] agent voice:    {agent_name}")
-    print(f"[calls] customer voice: {customer_name}")
+    print(f"[calls] voices available: " + ", ".join(
+        f"{v.name.replace('Microsoft ', '').replace(' Desktop', '')} ({v.gender or '?'})"
+        for v in voices
+    ))
     print(f"[calls] rate {args.rate}, {args.gap}s between turns")
 
     scripts = sorted(SCRIPTS_DIR.glob("*.txt"))
@@ -215,7 +291,6 @@ def main() -> int:
         return hard_exit(1)
 
     engine.setProperty("rate", args.rate)
-    voice_for = {"AGENT": agent_id, "CUSTOMER": customer_id}
 
     # EVERY turn of EVERY call is queued before a single runAndWait, because the
     # engine only survives one drain on this machine: a second runAndWait never
@@ -227,14 +302,30 @@ def main() -> int:
     with tempfile.TemporaryDirectory(prefix="ff_tts_") as temp:
         queued: list[tuple[Path, list[Path]]] = []
         for script in scripts:
-            turns = parse_script(script)
+            turns, genders = parse_script(script)
+
+            # Per script, not once for the whole run: the agent is a man in one
+            # call and a woman in the next, and a single fixed "agent voice" is
+            # exactly how Priya ended up sounding like David.
+            try:
+                voice_for = assign_voices(genders, voices)
+            except RuntimeError as error:
+                print(f"ERROR in {script.name}: {error}", file=sys.stderr)
+                return hard_exit(1)
+
             parts = []
             for index, (speaker, text) in enumerate(turns):
                 part = Path(temp) / f"{script.stem}_{index:03d}_{speaker.lower()}.wav"
-                queue_turn(engine, voice_for[speaker], text, part)
+                queue_turn(engine, voice_for[speaker].id, text, part)
                 parts.append(part)
             queued.append((script, parts))
-            print(f"[calls] queued {script.name}: {len(turns)} turns", flush=True)
+
+            cast = "  ".join(
+                f"{speaker.title()}={voice_for[speaker].name.split()[1]}"
+                f"({genders.get(speaker, DEFAULT_GENDER)})"
+                for speaker in SPEAKERS
+            )
+            print(f"[calls] queued {script.name}: {len(turns)} turns  {cast}", flush=True)
 
         print(f"[calls] synthesizing {sum(len(p) for _, p in queued)} turns...", flush=True)
         engine.runAndWait()
@@ -261,7 +352,7 @@ def main() -> int:
     print(f"\n[calls] done. Ingest them with short windows, e.g.:")
     print(
         '  python scripts/ingest.py "../datasets/synthetic_calls/audio/'
-        f'{scripts[0].stem}.wav" --chunk-seconds 15 --overlap 3'
+        f'{scripts[0].stem}.wav" --kind call --chunk-seconds 15 --overlap 3'
     )
     return hard_exit(0)
 
