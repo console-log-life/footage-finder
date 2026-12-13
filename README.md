@@ -395,7 +395,7 @@ CUDA), Windows 11, Python 3.12. Whisper `base`, `int8`, 4 threads. Reproduce wit
 | Peak RAM, transcription | **409 MB** (180s video) · 357 MB (97s call) |
 | Peak RAM, search | **434 MB** (model + 110-chunk index + 20 queries) |
 | Peak RAM, clip export | 222 MB |
-| Transcription, `base` | **9.3s per minute of audio** (180s video) · 9.7s/min (97s call) — about 0.16x realtime |
+| Transcription, `base` | **15.6–17.2s per minute of audio**, three runs on a busy laptop (180s video, 34 segments every run) · 17.6s/min (97s call) |
 | Transcription, `small` | *not measured, not enough free RAM* (911 MB free at the time; the bench refuses under 2 GB) |
 | Search latency, warm | **median 31 ms** over 20 queries (min 22 ms, max 54 ms) |
 | Search, first query | 7.9s — one-time embedding-model load, paid once per process |
@@ -405,7 +405,16 @@ CUDA), Windows 11, Python 3.12. Whisper `base`, `int8`, 4 threads. Reproduce wit
 | Disk, models | **239 MB** (whisper `base` 148 MB + all-MiniLM-L6-v2 92 MB) |
 | Disk, index | **4.2 MB** ChromaDB + 0.1 MB cached transcripts, for 9 recordings / 110 chunks |
 
-Two of those are worth reading twice. **Re-encoding a clip costs 52s where a
+Transcription is the one figure here that moves. An earlier set of runs on an
+idle machine measured 9.3s per minute; the runs above were taken with Chrome
+open and the CPU at ~74%, and the same file took nearly twice as long. The
+vocabulary prompt accounts for about 12% of that gap (46.6s prompted against
+52.4s and 54.6s unprompted, back to back in one process); the rest is simply what
+else the laptop was doing. Treat it as "roughly a sixth of realtime on a quiet
+machine, a third on a busy one", not as a constant. Everything else in the table
+was stable across runs.
+
+Two more are worth reading twice. **Re-encoding a clip costs 52s where a
 stream copy costs 0.09s** — a factor of roughly 580 — which is why the clipper
 only re-encodes when the nearest keyframe is more than 0.25s from the cut, and
 reports in `X-Clip-Method` which one it did. And **search is 31 ms while the
@@ -501,6 +510,42 @@ If you have the RAM, set `WHISPER_MODEL=small` in `backend/.env` and re-ingest.
 `small` *with* the vocabulary prompt has never been measured and is the most likely
 configuration to beat all of these.
  
+### The vocabulary prompt is opt-in
+
+Whisper takes an `initial_prompt`, a few words that bias the decoder toward
+spellings it would otherwise mangle. This project has such a list — PayLite,
+Razorpay, idempotent, ChromaDB — and it measurably helps **on the one video that
+contains those words**.
+
+It is **off by default**, because the bias applies to whatever you ingest next.
+Measured on a 12-second excerpt of a banking call, same audio, same model, the
+only difference being the prompt:
+
+| | transcript |
+|---|---|
+| default, no prompt | "Remind me what **rate** I am actually paying on this loan." |
+| `--vocab-prompt` | "Remind me what **RAG** I am actually paying on this loan." |
+
+It also collapses segmentation, which is the effect described above and matters
+more than it sounds. The same 3-minute sample, same model, three runs each:
+**34 segments without the prompt, 23 with it.** Fewer segments means longer
+spans, which means a result's timestamp lands further from the thing you asked
+for — and jumping to the right moment is the entire product.
+
+So a hint is chosen per recording:
+
+```powershell
+python scripts\ingest.py ..\sample\sample.mp4 --force --vocab-prompt
+```
+
+Set `WHISPER_INITIAL_PROMPT` in `backend/.env` only if you want a hint of your
+own applied to every recording, including ones you have not thought about yet.
+
+**The sample video's indexed transcript was made with the prompt on**, back when
+that was the default, and nothing was re-transcribed when the default changed —
+so the eval numbers on this page still describe the transcript they were measured
+against. Re-ingest with `--force --vocab-prompt` to reproduce it.
+ 
 ---
  
 ## Real-footage test (NASA interviews)
@@ -574,7 +619,9 @@ accepted range in the set, 19 seconds against a 30-second chunk window.
   quality.
 - **Transcription errors propagate into search.** The `small` model misheard
   "Razorpay" as "RazerPay", "RAG" as "Regie", and "real features" as "reel
-  features". Those words are effectively unsearchable.
+  features". Those words are effectively unsearchable. A vocabulary prompt fixes
+  some of that and causes its own errors elsewhere, which is why it is opt-in -
+  see [The vocabulary prompt is opt-in](#the-vocabulary-prompt-is-opt-in).
 - **The library has no owner, no auth and no quotas.** Anyone who can reach the
   API can add to it or delete from it. `DELETE /videos/{id}` removes a video's
   chunks, its uploaded copy and its cached transcript, with no undo and no

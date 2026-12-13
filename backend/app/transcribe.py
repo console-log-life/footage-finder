@@ -60,12 +60,26 @@ def release_model() -> None:
         print("[transcribe] released whisper model")
 
 
+# Distinguishes "caller said nothing about a prompt" from "caller explicitly asked
+# for no prompt". Plain None cannot: None IS the no-prompt value, so a default of
+# None would make the config setting unreachable through this argument.
+_USE_CONFIG = object()
+
+
 def transcript_path(video_id: str) -> Path:
     return config.TRANSCRIPTS_DIR / f"{video_id}.json"
 
 
-def transcribe_video(video_path: str | Path, video_id: str) -> dict:
-    """Transcribe a video and write the result to backend/data/transcripts/<video_id>.json.
+def transcribe_video(
+    video_path: str | Path,
+    video_id: str,
+    initial_prompt: str | None | object = _USE_CONFIG,
+) -> dict:
+    """Transcribe a recording and write it to backend/data/transcripts/<video_id>.json.
+
+    initial_prompt is a vocabulary hint for the decoder. Omit it to use whatever
+    config says (nothing, unless WHISPER_INITIAL_PROMPT is set in .env); pass a
+    string to bias this one recording; pass None to force no prompt at all.
 
     Returns the same dict that gets written.
     """
@@ -73,18 +87,24 @@ def transcribe_video(video_path: str | Path, video_id: str) -> dict:
     if not video_path.exists():
         raise FileNotFoundError(f"No video at {video_path}")
 
+    prompt = (
+        config.WHISPER_INITIAL_PROMPT if initial_prompt is _USE_CONFIG else initial_prompt
+    )
+
     model = get_model()
     started = time.perf_counter()
 
     # vad_filter drops silent stretches before decoding. Without it Whisper tends
     # to invent text during long pauses, which would pollute the search index.
-    # initial_prompt seeds the decoder's context with project vocabulary so that
-    # names like "Razorpay" and "idempotent" are spellings the model expects. The
-    # list lives in config.py; see the comment there for what it can and cannot do.
+    #
+    # initial_prompt is normally nothing. A vocabulary hint only helps on material
+    # that actually contains those words, and biases the decoder toward them
+    # everywhere else, so it is opted into per recording rather than applied to
+    # the whole library. See VOCAB_PROMPT in config.py.
     segment_iter, info = model.transcribe(
         str(video_path),
         language=config.VIDEO_LANGUAGE,
-        initial_prompt=config.WHISPER_INITIAL_PROMPT,
+        initial_prompt=prompt,
         condition_on_previous_text=config.WHISPER_CONDITION_ON_PREVIOUS,
         vad_filter=True,
         beam_size=5,
@@ -111,7 +131,7 @@ def transcribe_video(video_path: str | Path, video_id: str) -> dict:
         "whisper_model": config.WHISPER_MODEL,
         # Recorded so you can tell a prompted transcript from an unprompted one
         # without re-running anything.
-        "initial_prompt": config.WHISPER_INITIAL_PROMPT,
+        "initial_prompt": prompt,
         "transcribed_in_seconds": round(elapsed, 1),
         "segment_count": len(segments),
         "segments": [asdict(s) for s in segments],

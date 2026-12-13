@@ -55,15 +55,24 @@ VIDEO_LANGUAGE = os.getenv("VIDEO_LANGUAGE", "en").strip() or None
 # It is a bias, not a dictionary: it makes these spellings more probable, it does
 # not guarantee them, and it can mis-fire by inserting a listed word that was
 # never said. Defined here once so nothing hardcodes vocabulary at a call site.
-DEFAULT_WHISPER_PROMPT = (
+#
+# This list is specific to ONE video, the PayLite walkthrough. That is exactly
+# why it is no longer applied by default: a bias toward these words is only
+# helpful on material that contains them, and actively harmful everywhere else.
+# On a 12-second excerpt of a banking call it produced "Remind me what RAG I am
+# actually paying on this loan" in place of "what rate". A vocabulary hint has to
+# be chosen per recording, or not used at all.
+VOCAB_PROMPT = (
     "Apeksha, ABV-IIITM Gwalior, PayLite, Razorpay, webhook, idempotent, "
     "RAG pipeline, ChromaDB, Footage Finder, Revela AI, Next.js."
 )
-# Set WHISPER_INITIAL_PROMPT="" in .env to disable prompting entirely.
+# Kept under its old name so nothing that imports it breaks.
+DEFAULT_WHISPER_PROMPT = VOCAB_PROMPT
+
+# Default: no prompt at all. Opt in per ingest with --vocab-prompt, or set
+# WHISPER_INITIAL_PROMPT in .env to apply a prompt of your own to every run.
 _prompt_env = os.getenv("WHISPER_INITIAL_PROMPT")
-WHISPER_INITIAL_PROMPT = (
-    DEFAULT_WHISPER_PROMPT if _prompt_env is None else (_prompt_env.strip() or None)
-)
+WHISPER_INITIAL_PROMPT = _prompt_env.strip() or None if _prompt_env else None
 
 # Whisper normally conditions each window on the text it just produced. With an
 # initial_prompt that carries the prompt forward through the whole video, which

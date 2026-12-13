@@ -10,6 +10,9 @@ Usage, from the backend/ folder:
     python scripts/ingest.py ../sample/sample.mp4 --force        # re-transcribe
     python scripts/ingest.py ../sample/sample.mp4 --reindex-only # skip transcription
 
+    # Bias the decoder toward this project's jargon (PayLite, Razorpay, ...):
+    python scripts/ingest.py ../sample/sample.mp4 --force --vocab-prompt
+
     # Short windows, for short recordings such as the synthetic calls:
     python scripts/ingest.py ../datasets/synthetic_calls/audio/call_1.wav \
         --kind call --chunk-seconds 15 --overlap 3
@@ -70,6 +73,19 @@ def main() -> int:
         default="video",
         help="what this recording is, for filtering searches (default: video)",
     )
+    # Off by default. The list in config.VOCAB_PROMPT is the vocabulary of ONE
+    # video, and biasing the decoder toward those words on anything else does
+    # real damage: on a banking call it turned "what rate am I paying" into
+    # "what RAG am I paying". A hint helps only where the words belong.
+    parser.add_argument(
+        "--vocab-prompt",
+        action="store_true",
+        help=(
+            "bias the decoder toward the project vocabulary in config.VOCAB_PROMPT "
+            "(PayLite, Razorpay, idempotent...). Only use this on material that "
+            "actually contains those words."
+        ),
+    )
     args = parser.parse_args()
 
     if args.chunk_seconds is not None and args.chunk_seconds <= 0:
@@ -101,7 +117,10 @@ def main() -> int:
         if not video_path.exists():
             print(f"ERROR: no file at {video_path}", file=sys.stderr)
             return 1
-        data = transcribe.transcribe_video(video_path, video_id)
+        prompt = config.VOCAB_PROMPT if args.vocab_prompt else config.WHISPER_INITIAL_PROMPT
+        if prompt:
+            print(f"[ingest] vocabulary prompt: {prompt[:60]}...")
+        data = transcribe.transcribe_video(video_path, video_id, initial_prompt=prompt)
 
     # --- Step 2 + 3: chunk, then embed into ChromaDB ---
     # Imported here, not at the top, so --help stays instant instead of
