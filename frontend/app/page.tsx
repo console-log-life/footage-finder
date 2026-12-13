@@ -2,17 +2,22 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 
+import AuditTable from "@/components/AuditTable";
 import FilePicker from "@/components/FilePicker";
 import ResultList from "@/components/ResultList";
 import SearchBar from "@/components/SearchBar";
+import SegmentedControl from "@/components/SegmentedControl";
 import VideoList from "@/components/VideoList";
 import VideoPlayer from "@/components/VideoPlayer";
 import {
   downloadClip,
   listVideos,
   momentsExportUrl,
+  runAudit,
   searchVideo,
   uploadVideo,
+  type AuditMoment,
+  type AuditResponse,
   type SearchResult,
   type VideoInfo,
 } from "@/lib/api";
@@ -20,6 +25,16 @@ import { isAudioFilename } from "@/lib/media";
 import { displayTitle } from "@/lib/titles";
 
 type Status = "idle" | "indexing" | "ready" | "error";
+type View = "search" | "audit";
+// "all" is not a kind the backend knows; it means "send no kind at all".
+type KindFilter = "all" | "video" | "call";
+
+/** Anything the player can be asked to jump to, from a result or an audit cell. */
+type PlayableMoment = {
+  video_id: string;
+  filename: string;
+  start: number;
+};
 
 // Shown as chips under the search field. Phrased as questions rather than
 // keywords, because that is the thing this tool does that Ctrl+F does not.
@@ -42,6 +57,15 @@ export default function Home() {
   // tracked separately rather than assumed to match.
   const [objectUrls, setObjectUrls] = useState<Map<string, string>>(new Map());
   const [activeFilename, setActiveFilename] = useState<string | null>(null);
+
+  const [view, setView] = useState<View>("search");
+  const [kindFilter, setKindFilter] = useState<KindFilter>("all");
+
+  const [audit, setAudit] = useState<AuditResponse | null>(null);
+  const [auditing, setAuditing] = useState(false);
+  const [auditError, setAuditError] = useState<string | null>(null);
+  // "<itemId>:<videoId>" of the audit cell currently playing.
+  const [activeCell, setActiveCell] = useState<string | null>(null);
 
   const [videos, setVideos] = useState<VideoInfo[]>([]);
   const [status, setStatus] = useState<Status>("idle");
@@ -171,45 +195,106 @@ export default function Home() {
     [refreshVideos, videos],
   );
 
-  const handleSearch = useCallback(async (query: string) => {
-    setSearching(true);
-    setSearchError(null);
-    setClipError(null);
-    setActiveRank(null);
-    setPlaybackNote(null);
-    try {
-      // No video_id: search the whole library.
-      const response = await searchVideo(query, 5);
-      setResults(response.results);
-      setSearchedFor(query);
-    } catch (error) {
-      setResults([]);
-      setSearchError(error instanceof Error ? error.message : "Search failed.");
-    } finally {
-      setSearching(false);
-    }
-  }, []);
+  const handleSearch = useCallback(
+    async (query: string) => {
+      setSearching(true);
+      setSearchError(null);
+      setClipError(null);
+      setActiveRank(null);
+      setPlaybackNote(null);
+      try {
+        // No video_id: search the whole library. kindFilter "all" sends no kind,
+        // so footage and calls compete on equal terms, which is the default.
+        const response = await searchVideo(
+          query,
+          5,
+          undefined,
+          kindFilter === "all" ? undefined : kindFilter,
+        );
+        setResults(response.results);
+        setSearchedFor(query);
+      } catch (error) {
+        setResults([]);
+        setSearchError(error instanceof Error ? error.message : "Search failed.");
+      } finally {
+        setSearching(false);
+      }
+    },
+    [kindFilter],
+  );
 
-  /** Load the result's file if it is not already playing, then jump to the moment. */
-  const handleSelect = useCallback(
-    (result: SearchResult) => {
-      const url = objectUrls.get(result.filename);
+  /**
+   * Load the moment's file if it is not already playing, then jump to it.
+   *
+   * Shared by the result list and the audit table: a cell in the audit grid and
+   * a card in the result list are the same action on the same player, and having
+   * one function for both is what stops them behaving differently.
+   */
+  const playMoment = useCallback(
+    (moment: PlayableMoment) => {
+      const url = objectUrls.get(moment.filename);
       if (!url) {
         // Indexed but not playable in this session: the index lives on the server
         // and survives reloads, object URLs do not. Say which file is needed.
-        setActiveRank(result.rank);
         setPlaybackNote(
-          `Choose ${displayTitle(result.video_id, result.filename)} to play this result.`,
+          `Choose ${displayTitle(moment.video_id, moment.filename)} to play this moment.`,
         );
         return;
       }
 
-      setActiveRank(result.rank);
       setPlaybackNote(null);
-      if (activeFilename !== result.filename) setActiveFilename(result.filename);
-      setPendingSeek(result.start);
+      if (activeFilename !== moment.filename) setActiveFilename(moment.filename);
+      setPendingSeek(moment.start);
     },
     [objectUrls, activeFilename],
+  );
+
+  const handleSelect = useCallback(
+    (result: SearchResult) => {
+      setActiveRank(result.rank);
+      setActiveCell(null);
+      playMoment(result);
+    },
+    [playMoment],
+  );
+
+  const handleAuditSelect = useCallback(
+    (itemId: string, moment: AuditMoment) => {
+      setActiveCell(`${itemId}:${moment.video_id}`);
+      setActiveRank(null);
+      playMoment(moment);
+    },
+    [playMoment],
+  );
+
+  /** Run the checklist over every call the server has. */
+  const loadAudit = useCallback(async () => {
+    setAuditing(true);
+    setAuditError(null);
+    try {
+      setAudit(await runAudit());
+    } catch (error) {
+      setAudit(null);
+      setAuditError(error instanceof Error ? error.message : "Audit failed.");
+    } finally {
+      setAuditing(false);
+    }
+  }, []);
+
+  /**
+   * Switch view, fetching the audit the first time it is opened.
+   *
+   * Done here rather than in an effect on `view`. The audit costs a vector
+   * search per checklist item per call, so it should not run on page load, and
+   * an effect that kicks it off would be setting state synchronously during
+   * render-commit for something that is really just a response to a click.
+   */
+  const handleViewChange = useCallback(
+    (next: View) => {
+      setView(next);
+      if (next === "audit" && !audit && !auditing) void loadAudit();
+    },
+    [audit, auditing, loadAudit],
   );
 
   /** Cut the moment out of the original file and download it as an MP4. */
@@ -267,10 +352,31 @@ export default function Home() {
     // activeSrc is a dependency because a new src means a new element to seek.
   }, [pendingSeek, activeSrc]);
 
-  const notices = [searchError, clipError, playbackNote, message].filter(Boolean);
+  const notices = [searchError, clipError, auditError, playbackNote, message].filter(
+    Boolean,
+  );
   // Before the first search there is nothing to put beside the player, so the
   // two-column grid would just leave a large hole on the left.
   const hasResults = results.length > 0;
+  const errorNotices = new Set([searchError, clipError, auditError].filter(Boolean));
+
+  // Built once and used by both views, so the two cannot drift apart and there
+  // is only ever one media element for videoRef to point at.
+  const playerPanel = (
+    <VideoPlayer
+      src={activeSrc}
+      title={activeTitle}
+      videoRef={videoRef}
+      isAudio={isAudioFilename(activeFilename)}
+      picker={
+        <FilePicker
+          label="Choose a video"
+          disabled={status === "indexing"}
+          onFileSelected={handleFileSelected}
+        />
+      }
+    />
+  );
 
   return (
     <main className="mx-auto w-full max-w-6xl px-5 pb-16 pt-10 sm:pt-14">
@@ -281,16 +387,51 @@ export default function Home() {
         <p className="mt-1.5 text-sm text-mist-400">
           Search across your footage by meaning, then jump straight to the moment.
         </p>
+        <div className="mt-5 flex justify-center">
+          <SegmentedControl
+            label="View"
+            value={view}
+            onChange={handleViewChange}
+            options={[
+              { value: "search", label: "Search" },
+              {
+                value: "audit",
+                label: "Call audit",
+                hint: "Run a checklist over the synthetic call recordings",
+              },
+            ]}
+          />
+        </div>
       </header>
 
-      <section className="mx-auto mt-7 max-w-2xl">
-        <SearchBar
-          disabled={status === "indexing"}
-          searching={searching}
-          examples={EXAMPLE_QUERIES}
-          onSearch={handleSearch}
-        />
-      </section>
+      {view === "search" && (
+        <section className="mx-auto mt-7 max-w-2xl space-y-3">
+          <SearchBar
+            disabled={status === "indexing"}
+            searching={searching}
+            examples={EXAMPLE_QUERIES}
+            onSearch={handleSearch}
+          />
+          {/* Defaults to "all": footage and calls compete on equal terms unless
+              you say otherwise. Worth having because the two kinds genuinely
+              overlap - the PayLite walkthrough and the card-dispute call are
+              both about being charged twice. */}
+          <div className="flex items-center justify-center gap-2">
+            <span className="text-xs text-mist-600">Search in</span>
+            <SegmentedControl
+              label="Limit search to"
+              size="sm"
+              value={kindFilter}
+              onChange={setKindFilter}
+              options={[
+                { value: "all", label: "Everything" },
+                { value: "video", label: "Footage" },
+                { value: "call", label: "Calls" },
+              ]}
+            />
+          </div>
+        </section>
+      )}
 
       <section className="mx-auto mt-5 max-w-2xl space-y-2">
         <VideoList videos={videos} loadedFilenames={loadedFilenames}>
@@ -308,11 +449,9 @@ export default function Home() {
           <p
             key={notice}
             className={`px-1 text-xs leading-relaxed ${
-              status === "error" && notice === message
+              errorNotices.has(notice) || (status === "error" && notice === message)
                 ? "text-red-400"
-                : searchError === notice || clipError === notice
-                  ? "text-red-400"
-                  : "text-mist-400"
+                : "text-mist-400"
             }`}
           >
             {notice}
@@ -320,6 +459,7 @@ export default function Home() {
         ))}
       </section>
 
+      {view === "search" ? (
       <div
         className={
           hasResults
@@ -344,7 +484,12 @@ export default function Home() {
                     no blob, and the filename comes from the server. */}
                 {searchedFor && (
                   <a
-                    href={momentsExportUrl(searchedFor, "csv", 20)}
+                    href={momentsExportUrl(
+                      searchedFor,
+                      "csv",
+                      20,
+                      kindFilter === "all" ? undefined : kindFilter,
+                    )}
                     download
                     data-testid="export-csv"
                     className="shrink-0 rounded-full border border-edge px-3 py-1 text-xs text-mist-400 transition hover:border-accent-400 hover:text-mist-50"
@@ -371,21 +516,56 @@ export default function Home() {
         <section
           className={`min-w-0 ${hasResults ? "lg:sticky lg:top-6 lg:self-start" : ""}`}
         >
-          <VideoPlayer
-            src={activeSrc}
-            title={activeTitle}
-            videoRef={videoRef}
-            isAudio={isAudioFilename(activeFilename)}
-            picker={
-              <FilePicker
-                label="Choose a video"
-                disabled={status === "indexing"}
-                onFileSelected={handleFileSelected}
-              />
-            }
-          />
+          {playerPanel}
         </section>
       </div>
+      ) : (
+        <div className="mt-8 space-y-4">
+          <div className="rounded-2xl border border-edge bg-ink-900/60 p-4 sm:p-5">
+            <h2 className="text-sm font-medium text-mist-50">
+              {audit?.title ?? "Call audit"}
+            </h2>
+            <p className="mt-2 text-xs leading-relaxed text-mist-400">
+              This finds <strong className="font-medium text-mist-200">evidence
+              for a human reviewer</strong> — the moment in each call that comes
+              closest to each checklist line. It is not a pass/fail compliance
+              verdict, and no cell here should be read as one. A low score means
+              the search found nothing close, which is weaker than it sounds: the
+              thing may have been said in words the model does not place nearby,
+              or in a stretch the transcript got wrong. Click a cell and listen.
+            </p>
+            <p className="mt-2 text-xs leading-relaxed text-mist-600">
+              The calls are synthetic. They were written as scripts for a bank
+              that does not exist and read aloud by Windows&rsquo; built-in
+              text-to-speech voices, so this is a functional demo and not an
+              accuracy benchmark: the same person wrote the scripts and the
+              checklist, and TTS audio is far cleaner than a real phone line —
+              no codec artefacts, no crosstalk, no background noise.
+            </p>
+            {audit && (
+              <p className="mt-2 font-mono text-[11px] text-mist-600">
+                {audit.items.length} checklist items × {audit.videos.length}{" "}
+                calls · each query is the checklist line itself
+              </p>
+            )}
+          </div>
+
+          {auditing && (
+            <p className="px-1 text-sm text-mist-400">Running the checklist…</p>
+          )}
+
+          {audit && !auditing && (
+            <AuditTable
+              audit={audit}
+              activeCell={activeCell}
+              loadedFilenames={loadedFilenames}
+              onSelect={handleAuditSelect}
+            />
+          )}
+
+          <section className="mx-auto max-w-2xl">{playerPanel}</section>
+        </div>
+      )}
     </main>
   );
 }

@@ -9,6 +9,14 @@ const DISPLAY_TITLES: Record<string, string> = {
   "OSIRIS-REx_Interview_Jason_Dworkin": "Jason Dworkin · OSIRIS-REx interview",
   "OSIRIS-REx_Interview_Tim_Haltigin": "Tim Haltigin · OSIRIS-REx interview",
   sample: "PayLite walkthrough (sample)",
+
+  // The synthetic calls. Short labels on purpose: these are column headings in
+  // the audit table, where "call_3_insurance_claim_status" would be unreadable.
+  call_1_card_dispute: "Call 1 · Card dispute",
+  call_2_loan_emi_reminder: "Call 2 · Loan EMI reminder",
+  call_3_insurance_claim_status: "Call 3 · Insurance claim",
+  call_4_account_closure: "Call 4 · Account closure",
+  call_5_kyc_otp_warning: "Call 5 · KYC update",
 };
 
 /**

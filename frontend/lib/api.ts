@@ -11,6 +11,8 @@ export type SearchResult = {
   // is how the UI decides whether it can actually play this result.
   video_id: string;
   filename: string;
+  /** "video" or "call". See MediaKind below. */
+  kind: string;
 };
 
 export type VideoInfo = {
@@ -21,6 +23,8 @@ export type VideoInfo = {
   size_bytes: number;
   /** Server still knows where the original file is, so clips can be cut from it. */
   has_source: boolean;
+  /** "video" or "call", so the library and the audit tab can split on it. */
+  kind: string;
 };
 
 export type VideoListResponse = {
@@ -78,13 +82,20 @@ export async function searchVideo(
   query: string,
   topK = 5,
   videoId?: string,
+  kind?: string,
 ): Promise<SearchResponse> {
   const response = await fetch(`${API_URL}/search`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    // video_id is omitted entirely when not set, which the backend reads as
-    // "search the whole library".
-    body: JSON.stringify({ query, top_k: topK, ...(videoId ? { video_id: videoId } : {}) }),
+    // video_id and kind are omitted entirely when not set, which the backend
+    // reads as "the whole library" and "both kinds". The search page sends no
+    // kind by default, so footage and calls compete on equal terms.
+    body: JSON.stringify({
+      query,
+      top_k: topK,
+      ...(videoId ? { video_id: videoId } : {}),
+      ...(kind ? { kind } : {}),
+    }),
   });
   if (!response.ok) throw new Error(await readError(response));
   return (await response.json()) as SearchResponse;
@@ -144,8 +155,15 @@ function clipFilename(response: Response, result: SearchResult): string {
  * URL for the moments export. A GET, so it can be a normal download link and the
  * browser takes the filename from the server's Content-Disposition header.
  */
-export function momentsExportUrl(query: string, format: "csv" | "json" = "csv", topK = 20) {
+export function momentsExportUrl(
+  query: string,
+  format: "csv" | "json" = "csv",
+  topK = 20,
+  kind?: string,
+) {
   const params = new URLSearchParams({ query, format, top_k: String(topK) });
+  // The export must match what is on screen, so it carries the same filter.
+  if (kind) params.set("kind", kind);
   return `${API_URL}/moments/export?${params.toString()}`;
 }
 
@@ -154,4 +172,68 @@ export function formatTime(seconds: number): string {
   const whole = Math.max(0, Math.floor(seconds));
   const minutes = Math.floor(whole / 60);
   return `${minutes}:${String(whole % 60).padStart(2, "0")}`;
+}
+
+// --- Call audit ---------------------------------------------------------
+//
+// The audit asks one question per checklist item per call and returns the best
+// moment for each pair, which is what the table renders. The queries come from
+// the checklist on the server, not from here: the UI must not be the place that
+// decides what "the agent disclosed the interest rate" means.
+
+/** What a recording is. Calls and footage live in one index but are different material. */
+export type MediaKind = "video" | "call";
+
+export type AuditMoment = {
+  video_id: string;
+  filename: string;
+  start: number;
+  end: number;
+  score: number;
+  text: string;
+};
+
+export type AuditItem = {
+  id: string;
+  label: string;
+  /** The text actually searched for, so the UI can show it rather than imply it. */
+  query: string;
+  /** video_id -> best moment, or null where the search came back empty. */
+  moments: Record<string, AuditMoment | null>;
+};
+
+export type AuditVideo = {
+  video_id: string;
+  filename: string;
+  duration_seconds: number;
+  kind: MediaKind;
+};
+
+export type AuditResponse = {
+  checklist: string;
+  title: string;
+  /** Why this is evidence and not a verdict. Comes from the checklist file. */
+  disclaimer: string;
+  videos: AuditVideo[];
+  items: AuditItem[];
+};
+
+/**
+ * Run a checklist over the calls.
+ *
+ * videoIds omitted means "every call in the library", which is what the audit
+ * tab wants: the server decides which recordings are calls, from the kind tag
+ * each one was indexed with.
+ */
+export async function runAudit(
+  checklist = "bfsi_call_audit",
+  videoIds?: string[],
+): Promise<AuditResponse> {
+  const response = await fetch(`${API_URL}/audit`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ checklist, ...(videoIds ? { video_ids: videoIds } : {}) }),
+  });
+  if (!response.ok) throw new Error(await readError(response));
+  return (await response.json()) as AuditResponse;
 }
