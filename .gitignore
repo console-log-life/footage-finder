@@ -16,6 +16,11 @@ backend/data/chroma/*
 backend/data/clips/*
 !backend/data/**/.gitkeep
 
+# Safety copies of the vector store, taken before any in-place metadata edit
+# (for example rewriting source_path after the project folder is moved).
+# Same reason as the folders above: generated data, never committed.
+backend/data/backups/
+
 # --- Generated call audio (rebuild it with backend/scripts/make_calls.py) ---
 # The scripts under datasets/synthetic_calls/scripts/ ARE committed: they are our
 # own text. The audio is derived from them in a couple of minutes, so there is no
