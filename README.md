@@ -17,14 +17,10 @@ across transcription, search and clip export. See
 [Runs fully offline](#runs-fully-offline).
  
 ![Footage Finder: a search result list beside the video player](docs/screenshots/desktop-1280x800.png)
- 
+
 **Demo (2 min):** search across three NASA interviews, jump to a moment, export a clip.
- 
 
-
-https://github.com/user-attachments/assets/45b6d83f-0636-43e0-b1de-342eaefa726a
-
-
+https://github.com/user-attachments/assets/40c43fb8-0e9e-4f56-8aea-599093f8b314
  
 ### Results at a glance
  
